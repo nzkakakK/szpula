@@ -2,7 +2,7 @@ import { get, set, del, picUrl, putPic, delPic, copyFile, removeFile, listFiles,
 import { probe, thumbs, findParts, convert, FORMATS, PHOTO, convertPhoto, drawn, jpeg, findPhotos, photoAt, photosFrom } from './media.js';
 import { scan, rank, sure, MAYBE, peopleAt, differ } from './faces.js';
 
-export const VERSION = 9;
+export const VERSION = 10;
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const view = $('#view'), sheet = $('#sheet');
 const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -24,7 +24,7 @@ const COLORS = ['#ff6a4d', '#7cc7e8', '#ffd66b', '#94dba9', '#c9b3f5', '#ffa3c2'
 const P = { zoom: 'M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM15.500 15.500L20 20', grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', clock: 'M12 3.500a8.500 8.500 0 1 0 0 17 8.500 8.500 0 0 0 0-17zM12 7.500V12l3 2', next: 'M9 5l7 7-7 7', who: 'M9 11a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM3 20c0-4 2.500-6 6-6s6 2 6 6M16 5a3 3 0 0 1 0 6M17.500 14.500c2.500.6 3.500 2.500 3.500 5.500', plus: 'M12 5v14M5 12h14', back: 'M15 5l-7 7 7 7', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5', shelf: 'M4 5h16v5H4zM4 14h16v5H4z', film: 'M4 5h16v14H4zM10 9l5 3-5 3z', bars: 'M5 20v-7M12 20V4M19 20v-11', heart: 'M12 20C5 15 3 11.500 4.500 8 6 5 10 5 12 8.500 14 5 18 5 19.500 8 21 11.500 19 15 12 20z', cut: 'M7 7l12 11M7 17L19 6M8 6a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0zM8 18a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0z', swap: 'M5 8h13l-3-3M19 16H6l3 3', out: 'M12 15V4M8 7.500L12 4l4 3.500M5 13v7h14v-7', face: 'M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M9 10v1M15 10v1M9 15c2 1.500 4 1.500 6 0', bin: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13', x: 'M6 6l12 12M18 6L6 18', play: 'M8 5l11 7-11 7z', down: 'M6 9l6 6 6-6' };
 const ico = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`;
 
-const EMPTY = { recs: [], people: [], acts: [], set: { faces: true }, lock: null, backup: null };
+const EMPTY = { recs: [], people: [], acts: [], cats: [], set: { faces: true }, lock: null, backup: null };
 let db = EMPTY, tab = 'shelf', route = null, trail = [], cut = null, media = null;
 let filt = { q: '', p: '', a: [], kind: '', fav: false }, sort = 'date', group = '', more = 60, statBy = 'dur', markMode = false;
 // Zapisy z jednej chwili łączą się w jeden: przy tysiącach plików katalog ma kilkanaście MB
@@ -185,6 +185,7 @@ function place() {
 // Osoby założone automatycznie znikają, gdy nic już do nich nie należy
 const prune = () => { db.people = db.people.filter(p => !p.tmp || db.recs.some(r => r.people.includes(p.id))); };
 function mergePeople(from, to) {
+  to.cats = [...new Set([...to.cats || [], ...from.cats || []])];
   for (const r of db.recs) { if (r.people.includes(from.id)) r.people = [...new Set(r.people.map(x => x === from.id ? to.id : x))]; if (r.auto) r.auto = [...new Set(r.auto.map(x => x === from.id ? to.id : x))]; for (const f of r.faces) if (f.p === from.id) f.p = to.id; r.no = r.no.filter(x => x !== from.id && !(x === to.id && r.people.includes(x))); }
   to.faces = [...to.faces || [], ...from.faces || []].slice(-48); to.pic ||= from.pic; db.people = db.people.filter(p => p !== from); settle();
 }
@@ -211,14 +212,28 @@ const total = L => { const d = sum(L, r => r.dur); return many(L) + (d ? ', ' + 
 const byDate = L => [...L].sort((a, b) => b.date - a.date);
 const face = (p, L = p ? recsOf(p.id) : []) => p?.pic ? img(p.pic) : L.some(r => r.kind !== 'audio') ? img(byDate(L).find(r => r.kind !== 'audio').id) : `<span class="mono">${h((p?.name || '?')[0].toUpperCase())}</span>`;
 const mini = r => `<span class="th">${r.kind === 'audio' ? REEL : img(r.id)}${r.kind === 'photo' ? '' : `<em>${clock(r.dur)}</em>`}</span>`;
-const row = (p, L) => `<button class="prow" data-act="${p ? 'person' : 'loose'}" data-id="${p?.id || ''}"${sel && p && !route && tab === 'shelf' ? ` aria-pressed="${sel.has(p.id)}"` : ''} style="--c:${p?.color || '#6d7196'}"><span class="av">${face(p, L)}</span><span class="nm"><b>${h(p ? p.name : 'Nieposortowane')}</b><small>${p?.me ? 'To ja, ' : ''}${total(L)}</small></span><svg class="i go" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>${L.length > 1 ? `<span class="strip4">${byDate(L).slice(0, 4).map((r, i) => i === 3 && L.length > 4 ? mini(r).replace('</span>', `<strong>+${L.length - 3}</strong></span>`) : mini(r)).join('')}</span>` : ''}</button>`;
-const mergeBar = () => sel ? `<div class="selbar"><b>Zaznaczone: ${sel.size}</b><button class="btn main" data-act="sel-merge"${sel.size > 1 ? '' : ' disabled'}>Scal w jedną osobę</button></div>` : '';
+const row = (p, L) => `<button class="prow" data-act="${p ? 'person' : 'loose'}" data-id="${p?.id || ''}"${sel && p && !route && tab === 'shelf' ? ` aria-pressed="${sel.has(p.id)}"` : ''} style="--c:${p?.color || '#6d7196'}"><span class="av">${face(p, L)}</span><span class="nm"><b>${h(p ? p.name : 'Nieposortowane')}</b><small>${p?.me ? 'To ja, ' : ''}${total(L)}</small>${p && catsOf(p).length ? `<small class="cat">${catsOf(p).map(c => `<i style="--c:${c.color}"></i>${h(c.name)}`).join(' ')}</small>` : ''}</span><svg class="i go" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>${L.length > 1 ? `<span class="strip4">${byDate(L).slice(0, 4).map((r, i) => i === 3 && L.length > 4 ? mini(r).replace('</span>', `<strong>+${L.length - 3}</strong></span>`) : mini(r)).join('')}</span>` : ''}</button>`;
+const mergeBar = () => sel ? `<div class="selbar"><b>Zaznaczone: ${sel.size}</b><button class="btn main" data-act="sel-cat"${sel.size ? '' : ' disabled'}>Do kategorii</button><button class="btn line" data-act="sel-merge"${sel.size > 1 ? '' : ' disabled'}>Scal</button></div>` : '';
 function mergeSel(to) { const L = [...sel].map(person).filter(p => p && p !== to); sel = null; closeSheet(); for (const p of L) mergePeople(p, to); render(); toast(`Scalono: ${to.name}.`); }
+/* ---------- kategorie osób ---------- */
+let catF = '', catFor = [];
+const cat = id => db.cats.find(c => c.id === id), catsOf = p => db.cats.filter(c => p?.cats?.includes(c.id)), inCat = p => !catF || (catF === '-' ? !catsOf(p).length : !!p.cats?.includes(catF));
+const catBar = () => { if (catF && catF !== '-' && !cat(catF)) catF = ''; const chip = (v, n, k, c = '#f4f1ea') => `<button data-act="cat-f" data-v="${v}" aria-pressed="${catF === v}" style="--c:${c}">${h(n)} <small>${k}</small></button>`;
+  return db.people.length ? `<div class="chips scroll" id="cats">${db.cats.length ? chip('', 'Wszyscy', db.people.length) + db.cats.map(c => chip(c.id, c.name, db.people.filter(p => p.cats?.includes(c.id)).length, c.color)).join('') + chip('-', 'Bez kategorii', db.people.filter(p => !catsOf(p).length).length) : ''}<button data-act="cats">${db.cats.length ? 'Edytuj' : ico('plus') + ' Kategorie'}</button></div>` : ''; };
+const catChips = (L, a) => db.cats.map(c => `<button data-act="${a}" data-id="${c.id}" aria-pressed="${L.length > 0 && L.every(p => p.cats?.includes(c.id))}" style="--c:${c.color}">${h(c.name)}</button>`).join('');
+const catForm = many => `<form id="f-cats"><label>${many ? 'Nowe kategorie, po przecinku lub w osobnych liniach<textarea name="t" rows="3" required></textarea>' : 'Nowa kategoria<input name="t" autocomplete="off" required maxlength="40">'}</label><button class="btn${db.cats.length ? '' : ' main'}">Dodaj</button></form>`;
+// Bez osób: edycja listy kategorii. Z osobami: przypisywanie ich do kategorii
+function catSheet(L = []) {
+  catFor = L.map(p => p.id);
+  openSheet(L.length ? 'Do jakiej kategorii?' : 'Kategorie', L.length ? `${db.cats.length ? `<p class="soft">Osoba może być w kilku naraz.</p><div class="chips">${catChips(L, 'cat-put')}</div>` : ''}${catForm()}${db.cats.length ? '<button class="btn main" data-act="cat-done">Gotowe</button>' : ''}`
+    : `${catForm(true)}${db.cats.length ? `<ul class="edit">${db.cats.map(c => `<li><input data-recat="${c.id}" value="${h(c.name)}" maxlength="40" aria-label="Nazwa kategorii"><button class="ib" data-act="cat-del" data-id="${c.id}" aria-label="Usuń ${h(c.name)}">${ico('bin')}</button></li>`).join('')}</ul>` : ''}`);
+}
+const flip = (L, id) => { const all = L.every(p => p.cats?.includes(id)); for (const p of L) p.cats = all ? p.cats.filter(x => x !== id) : [...new Set([...p.cats || [], id])]; save(); };
 function shelf() {
   top('Osoby', `${db.people.length > 1 ? selBtn() : ''}<button class="ib" data-act="new-person" aria-label="Dodaj osobę">${ico('plus')}</button><button class="ib" data-act="settings" aria-label="Ustawienia">${ico('gear')}</button>`);
   if (!db.recs.length && !db.people.length) { view.innerHTML = `<div class="empty"><div class="tape big" style="--c:#ff6a4d"><span class="lab"><b>Pierwsza taśma</b></span><span class="win">${REEL}${REEL}</span></div><h2>Nie ma tu jeszcze nikogo</h2><p>Dodaj filmy, zdjęcia lub nagrania dźwięku. Apka znajdzie twarze i ułoży pliki według osób. Wszystko zostaje w tym telefonie.</p><button class="btn main" data-act="add">Dodaj pliki</button></div>`; return; }
-  const O = others().map(p => ({ p, L: recsOf(p.id) })).sort((a, b) => !!a.p.tmp - !!b.p.tmp || b.L.length - a.L.length || byName(a.p, b.p)), mine = db.people.filter(p => p.me), none = db.recs.filter(r => loose(r) && !r.people.some(person)), ask = db.recs.flatMap(unknown).length, left = undone();
-  view.innerHTML = (ask ? `<button class="ask" data-act="sort">${ico('face')}<span><b>Potwierdź osoby</b>Niepewne twarze: ${ask}</span></button>` : '') + (left.length ? `<div class="left"><b>Przerwane rozpoznawanie: ${many(left)}</b><div class="two"><button class="btn main" data-act="resume">Dokończ</button><button class="btn" data-act="resume-no">Pomiń</button></div></div>` : '') + O.map(o => row(o.p, o.L)).join('') + mine.map(p => row(p, recsOf(p.id))).join('') + (none.length ? row(null, none) : '') + (db.lock ? '' : '<button class="btn" data-act="pin-new">Zabezpiecz apkę PIN-em</button>') + mergeBar();
+  const O = others().filter(inCat).map(p => ({ p, L: recsOf(p.id) })).sort((a, b) => !!a.p.tmp - !!b.p.tmp || b.L.length - a.L.length || byName(a.p, b.p)), mine = db.people.filter(p => p.me && inCat(p)), none = catF ? [] : db.recs.filter(r => loose(r) && !r.people.some(person)), ask = db.recs.flatMap(unknown).length, left = undone();
+  view.innerHTML = (ask ? `<button class="ask" data-act="sort">${ico('face')}<span><b>Potwierdź osoby</b>Niepewne twarze: ${ask}</span></button>` : '') + (left.length ? `<div class="left"><b>Przerwane rozpoznawanie: ${many(left)}</b><div class="two"><button class="btn main" data-act="resume">Dokończ</button><button class="btn" data-act="resume-no">Pomiń</button></div></div>` : '') + catBar() + (catF && !O.length && !mine.length ? '<p class="soft">Nikogo tu jeszcze nie ma. Dotknij Wszyscy, potem Zaznacz, wybierz osoby i dodaj je do kategorii.</p>' : '') + O.map(o => row(o.p, o.L)).join('') + mine.map(p => row(p, recsOf(p.id))).join('') + (none.length ? row(null, none) : '') + (db.lock ? '' : '<button class="btn" data-act="pin-new">Zabezpiecz apkę PIN-em</button>') + mergeBar();
 }
 const SORTS = { date: ['Najnowsze', (a, b) => b.date - a.date], old: ['Najstarsze', (a, b) => a.date - b.date], long: ['Najdłuższe', (a, b) => b.dur - a.dur], short: ['Najkrótsze', (a, b) => a.dur - b.dur], big: ['Największe pliki', (a, b) => b.size - a.size], added: ['Ostatnio dodane', (a, b) => b.added - a.added], name: ['Nazwa', (a, b) => a.name.localeCompare(b.name, 'pl', { numeric: true })] };
 const marked = (r, a) => sum(r.marks.filter(m => m.a === a), m => (m.e ?? m.s) - m.s);
@@ -273,6 +288,7 @@ function personView() {
   top(p.name, `${all.length ? selBtn() : ''}<button class="ib" data-act="edit-person" aria-label="Zmień dane osoby">${ico('gear')}</button>`);
   view.innerHTML = `<div class="head" style="--c:${p.color}"><span class="av">${face(p)}</span><div><b>${total(all)}</b></div></div>
   <div class="two acts2">${db.people.length > 1 ? '<button class="btn main" data-act="join-person">Dodaj do osoby</button>' : ''}<button class="btn" data-act="name-person">${p.tmp ? 'Nadaj imię' : 'Zmień imię'}</button></div>
+  <div class="chips">${catChips([p], 'cat-one')}<button data-act="cat-new">${ico('plus')} Kategoria</button></div>
   ${has.length > 2 ? `<div class="seg">${has.map(([k, n]) => `<button data-act="pkind" data-v="${k}" aria-pressed="${pk === k}">${n}</button>`).join('')}</div>` : ''}
   ${L.length ? `<div class="gal">${L.slice(0, more).map(r => `<button class="card" data-act="rec" data-id="${r.id}" aria-label="${h(r.name)}"${sel ? ` aria-pressed="${sel.has(r.id)}"` : ''}>${mini(r)}</button>`).join('')}</div>` : '<p class="soft">Nie ma jeszcze plików z tą osobą.</p>'}${L.length > more ? '<button class="btn" data-act="more">Pokaż więcej</button>' : ''}
   ${vid.length ? `<details class="st"><summary>Statystyki</summary><dl class="facts"><div><dt>Średnio</dt><dd>${long(avg(all))}</dd></div><div><dt>Najdłuższe</dt><dd>${long(Math.max(...all.map(r => r.dur)))}</dd></div><div><dt>Miejsce</dt><dd>${size(sum(all, r => r.gone ? 0 : r.size))}</dd></div></dl>${actRows(all).length ? bars(actRows(all), x => x) : ''}</details>` : ''}
@@ -463,14 +479,15 @@ async function settings() {
 }
 async function backup() {
   const pics = {}; for (const k of db.people.map(p => p.pic).filter(Boolean)) { const b = await get(k, 'pics'); if (b) pics[k] = { t: b.type, b: btoa(String.fromCharCode(...new Uint8Array(b.bytes))) }; }
-  const o = { szpula: 1, recs: db.recs.map(r => ({ ...r, faces: [], gone: true })), people: db.people, acts: db.acts, pics };
+  const o = { szpula: 1, recs: db.recs.map(r => ({ ...r, faces: [], gone: true })), people: db.people, acts: db.acts, cats: db.cats, pics };
   await share([new File([JSON.stringify(o)], `szpula-kopia-${iso(Date.now())}.json`, { type: 'application/json' })]); db.backup = Date.now(); save();
 }
 async function restore(f) {
   let o; try { o = JSON.parse(await f.text()); if (o.szpula !== 1 || ![o.recs, o.people, o.acts].every(Array.isArray)) throw 0; } catch { return toast('To nie jest kopia ze Szpuli.'); }
   const col = c => /^#[0-9a-f]{6}$/i.test(c) ? c : COLORS[0], sid = s => String(s).replace(/[^a-z0-9]/gi, ''), ids = L => (Array.isArray(L) ? L : []).map(sid), num = x => +x || 0;
   const miss = (L, x) => !L.some(y => y.id === x.id); let n = 0;
-  for (const p of o.people) { const q = { id: sid(p.id), name: String(p.name), alias: (p.alias || []).map(String), faces: (p.faces || []).filter(d => Array.isArray(d) && d.length === 128).map(d => d.map(num)), color: col(p.color), me: !!p.me, pic: p.pic ? sid(p.pic) : null }; if (miss(db.people, q)) db.people.push(q); }
+  for (const p of o.people) { const q = { id: sid(p.id), name: String(p.name), alias: (p.alias || []).map(String), faces: (p.faces || []).filter(d => Array.isArray(d) && d.length === 128).map(d => d.map(num)), color: col(p.color), me: !!p.me, tmp: !!p.tmp, cats: ids(p.cats), pic: p.pic ? sid(p.pic) : null }; if (miss(db.people, q)) db.people.push(q); }
+  for (const c of Array.isArray(o.cats) ? o.cats : []) { const q = { id: sid(c.id), name: String(c.name), color: col(c.color) }; if (miss(db.cats, q)) db.cats.push(q); }
   for (const a of o.acts) { const q = { id: sid(a.id), name: String(a.name), color: col(a.color) }; if (miss(db.acts, q)) db.acts.push(q); }
   for (const r of o.recs) { const q = { id: sid(r.id), name: String(r.name), note: String(r.note || ''), date: num(r.date), added: num(r.added), dur: num(r.dur), size: num(r.size), w: num(r.w), h: num(r.h), kind: ['audio', 'photo'].includes(r.kind) ? r.kind : 'video', ext: sid(r.ext), vc: r.vc ? sid(r.vc) : null, ac: r.ac ? String(r.ac) : null, key: String(r.key), fav: !!r.fav, people: ids(r.people), acts: ids(r.acts), no: ids(r.no), auto: ids(r.auto), marks: (r.marks || []).map(m => ({ id: sid(m.id), a: sid(m.a), s: num(m.s), e: m.e == null ? null : num(m.e) })), faces: [], file: '', gone: true }; if (miss(db.recs, q) && !db.recs.some(x => x.key === q.key)) { db.recs.push(q); n++; } }
   for (const [k, p] of Object.entries(o.pics || {})) try { await putPic(sid(k), new Blob([Uint8Array.from(atob(p.b), c => c.charCodeAt(0))], { type: 'image/jpeg' })); } catch { }
@@ -529,6 +546,9 @@ const A = {
   'sel-person': () => { const from = route?.v === 'person' ? route.id : null; picking = { recs: [...sel].map(rec).filter(Boolean), from }; openSheet('Do kogo przenieść?', peopleChips(p => p.id !== from) + newPersonForm()); },
   'sel-del': () => { const L = [...sel].map(rec).filter(Boolean); confirmSheet('Usunąć zaznaczone?', `${many(L)} zniknie z apki na zawsze. Oryginały w galerii zostają.`, 'Usuń', async () => { sel = null; for (const r of L) await removeRec(r); prune(); await save(); render(); }); },
   'name-person': () => { const p = person(route.id); openSheet('Kto to jest?', `<div class="center" style="--c:${p.color}">${face(p)}</div>${newPersonForm(p)}`); },
+  cats: () => catSheet(), 'cat-f': d => { catF = d.v; if (sel) sel = new Set(); const x = $('#cats').scrollLeft; render(); $('#cats').scrollLeft = x; }, 'sel-cat': () => catSheet([...sel].map(person).filter(Boolean)), 'cat-new': () => catSheet([person(route.id)]),
+  'cat-put': d => { const L = catFor.map(person).filter(Boolean); flip(L, d.id); catSheet(L); }, 'cat-one': d => { flip([person(route.id)], d.id); const y = scrollY; render(); scrollTo(0, y); },
+  'cat-done': () => { sel = null; closeSheet(); render(); }, 'cat-del': d => { const c = cat(d.id), n = db.people.filter(p => p.cats?.includes(c.id)).length, f = () => { db.cats = db.cats.filter(x => x !== c); for (const p of db.people) if (p.cats) p.cats = p.cats.filter(x => x !== c.id); save(); render(); catSheet(); }; n ? confirmSheet('Usunąć kategorię?', `Osoby i ich pliki zostają, zniknie tylko kategoria „${c.name}”.`, 'Usuń', f) : f(); },
   'join-person': () => { const p = person(route.id); openSheet('Do kogo dodać?', `<p class="soft">Wszystko z pozycji ${h(p.name)} przejdzie do wybranej osoby.</p>${[...db.people].filter(q => q !== p).sort((a, b) => !!a.tmp - !!b.tmp || byName(a, b)).map(q => row(q, recsOf(q.id)).replace('data-act="person"', 'data-act="merge"')).join('')}`); },
   'sel-merge': () => { const L = [...sel].map(person).filter(Boolean); openSheet('Która nazwa zostaje?', `<p class="soft">Zaznaczone pozycje staną się jedną osobą.</p>${peopleChips(p => L.includes(p), 'merge-into')}<form id="f-merge"><label>Albo nowe imię<input name="n" autocomplete="off" required maxlength="40"></label><button class="btn main">Scal</button></form>`); }, 'merge-into': d => mergeSel(person(d.id)), merge: d => { const p = person(route.id), q = person(d.id); closeSheet(); mergePeople(p, q); back(); toast(`Dodano do: ${q.name}.`); },
   rec: (d, e) => { if (sel) { sel.has(d.id) ? sel.delete(d.id) : sel.add(d.id); e.setAttribute('aria-pressed', sel.has(d.id)); $('.selbar')?.remove(); view.insertAdjacentHTML('beforeend', selBar()); return; } go({ v: 'rec', id: d.id, ids: $$('.card', view).map(c => c.dataset.id) }); }, loose: () => { sel = null; closeSheet(); trail = []; route = null; filt = { ...filt, q: '', a: [], p: '-', kind: '', fav: false }; tab = 'list'; render(); scrollTo(0, 0); },
@@ -581,6 +601,7 @@ document.addEventListener('change', e => {
   if (t.id === 'c-level') { cut.level = +t.value; cut.more = true; } if (t.id === 'c-min') { cut.min = +t.value; cut.more = true; } if (t.id === 'c-exact') cut.exact = t.checked; if (t.id === 'c-drop') cut.drop = t.checked;
   if (t.id === 's-prefix' && t.value.trim()) { const old = prefix() + ' ', w = t.value.trim(); for (const p of db.people) if (p.tmp && p.name.startsWith(old)) p.name = w + ' ' + p.name.slice(old.length); db.set.prefix = w; save(); render(); }
   if (t.id === 's-crop') { for (const x of stills.get(route.id).L) x.whole = !x.box || !t.checked; shotsList(); } if (t.id === 's-drop') stills.get(route.id).drop = t.checked;
+  if (t.dataset.recat && t.value.trim()) { cat(t.dataset.recat).name = t.value.trim(); save(); render(); }
   if (t.id === 's-faces') { db.set.faces = t.checked; save(); } if (t.id === 'fmt') $('#f-video').hidden = FORMATS[t.value][1] === 'audio';
   if (t.dataset.rename && t.value.trim()) { act(t.dataset.rename).name = t.value.trim(); save(); }
 });
@@ -588,6 +609,11 @@ document.addEventListener('submit', e => {
   e.preventDefault(); const f = e.target, d = new FormData(f);
   if (f.id === 'f-person') { const n = d.get('n').trim(); if (!n) return; const old = db.people.find(p => low(p.name) === low(n)); if (f.dataset.rename) { const p = person(f.dataset.rename); if (old && old !== p) { closeSheet(); mergePeople(p, old); route = { ...route, id: old.id }; render(); return toast(`Połączono z: ${old.name}.`); } p.name = n; p.tmp = false; save(); closeSheet(); return render(); } picked(old || addPerson(n)); }
   if (f.id === 'f-merge') { const n = d.get('n').trim(), to = n && db.people.find(p => low(p.name) === low(n)) || n && person([...sel][0]); if (!to) return; if (low(to.name) !== low(n)) to.name = n; to.tmp = false; mergeSel(to); }
+  if (f.id === 'f-cats') {
+    const L = catFor.map(person).filter(Boolean), names = L.length ? [d.get('t').trim()] : d.get('t').split(/[\n,;]+/).map(s => s.trim());
+    for (const n of names) { if (!n) continue; let c = db.cats.find(c => low(c.name) === low(n)); if (!c) db.cats.push(c = { id: uid(), name: n.slice(0, 40), color: COLORS[db.cats.length % COLORS.length] }); for (const p of L) p.cats = [...new Set([...p.cats || [], c.id])]; }
+    save(); if (!sel) render(); catSheet(L);
+  }
   if (f.id === 'f-acts') { d.get('t').split(/[\n,;]+/).forEach(addAct); save(); actsSheet(); }
   if (f.id === 'f-edit') { const p = person(route.id), nn = d.get('n').trim() || p.name; if (nn !== p.name) p.tmp = false; p.name = nn; p.alias = d.get('alias').split(',').map(s => s.trim()).filter(Boolean); p.color = d.get('c') || p.color; p.me = !!d.get('me'); save(); closeSheet(); render(); }
   if (f.id === 'f-format') doFormat(d);
