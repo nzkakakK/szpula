@@ -66,7 +66,7 @@ export async function findNames(file, dur, photo, known, onProgress, signal, not
     }
   } finally { rest(); }
   const best = [...hits].sort((a, b) => b[1] - a[1])[0];
-  const top = [...G.values()].map(g => ({ ...g, t: g.t.replace(/^@/, ''), s: g.look + 2 * g.n / n + g.c / 100 })).sort((a, b) => b.s - a.s).slice(0, 6), two = x => Math.round(x * 100) / 100;
+  const top = [...G.values()].map(g => ({ ...g, t: g.t.replace(/^@/, ''), s: g.look + 2 * g.n / n + g.c / 100 })).sort((a, b) => b.s - a.s).slice(0, 16), two = x => Math.round(x * 100) / 100;
   // stats: l wygląd nazwy konta, p część klatek, na których ją widać, y wysokość na ekranie, c pewność odczytu
-  return { found: best?.[0] || null, names: top.map(g => g.t), stats: Object.fromEntries(top.map(g => [g.t, { l: two(g.l), p: two(g.n / n), y: two(g.y), c: Math.round(g.c) }])) };
+  return { found: best?.[0] || null, names: top.slice(0, 6).map(g => g.t), stats: Object.fromEntries(top.map(g => [g.t, { l: two(g.l), p: two(g.n / n), y: two(g.y), c: Math.round(g.c) }])) };
 }

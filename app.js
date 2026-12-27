@@ -3,7 +3,7 @@ import { probe, thumbs, findParts, convert, cropVideo, WAYS, FORMATS, PHOTO, con
 import { scan, rank, sure, MAYBE, peopleAt, differ, chatPeople } from './faces.js';
 import { findNames, sameName, norm, look } from './names.js';
 
-export const VERSION = 21;
+export const VERSION = 22;
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const view = $('#view'), sheet = $('#sheet');
 const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -179,7 +179,9 @@ const weak = (r, i) => !!r.auto?.includes(i) && r.prof !== i && !r.faces.some(f 
 // Takie osoby ustępują nazwie z ekranu, zamiast przejąć ją razem ze wszystkimi swoimi plikami
 const strays = r => r.people.filter(i => { const q = person(i); return q && !q.me && weak(r, i) && (!q.tmp || q.faces?.length > 0); });
 // Czy scalenie połączyłoby dwie osoby o wyraźnie różnych twarzach
-const clash = (r, p) => { const q = soloOf(r); if (q) return q !== p && !strays(r).includes(q.id) && q.faces?.length > 0 && rank({ d: q.faces }, [p])[0]?.m > MAYBE; return r.faces.length === 1 && !r.faces[0].p && rank(r.faces[0], [p])[0]?.m > MAYBE; };
+// Nazwa dopisana do osoby przez użytkownika jest pewna, nawet gdy twarz wygląda inaczej
+const clash = (r, p, name) => odd(r, p) && !(name && p.alias?.some(a => sameName(a, name)));
+const odd = (r, p) => { const q = soloOf(r); if (q) return q !== p && !strays(r).includes(q.id) && q.faces?.length > 0 && rank({ d: q.faces }, [p])[0]?.m > MAYBE; return r.faces.length === 1 && !r.faces[0].p && rank(r.faces[0], [p])[0]?.m > MAYBE; };
 function nameJob(r) {
   if (r.skip === 1) r.skip = 2;
   return job('Szukam nazwy: ' + r.name, async (p, sig) => {
@@ -188,7 +190,7 @@ function nameJob(r) {
     catch (e) { if (e.name !== 'AbortError' && navigator.onLine && rec(r.id)) { r.named = 2; save(); } throw e; } if (!rec(r.id)) return; r.named = 2;
     r.ns = R.stats; if (!R.found) R.found = known().find(([n]) => named(r.name, n))?.[0] || null;
     const q = R.found && byProfile(R.found);
-    if (q && !r.no.includes(q.id) && !clash(r, q)) { bind(r, R.found, q); r.auto = [...new Set([...r.auto || [], q.id])]; }
+    if (q && !r.no.includes(q.id) && !clash(r, q, R.found)) { bind(r, R.found, q); r.auto = [...new Set([...r.auto || [], q.id])]; }
     // Znana nazwa przy zupełnie innej twarzy: decyzja należy do użytkownika
     else r.names = q && !r.no.includes(q.id) ? [R.found, ...R.names.filter(n => !sameName(n, R.found))] : R.names;
     prune(); await save(); soft(true); return R;
@@ -203,25 +205,36 @@ async function namesFor(L) {
 }
 // Łączy nagranie z osobą i zapamiętuje nazwę profilu. Osoba założona automatycznie zlewa się z właściwą
 function bind(r, name, p) {
+  const other = p && odd(r, p) && naming?.r !== r; // twarz niepodobna do osoby nie staje się jej wzorcem
   const out = strays(r).filter(i => i !== p?.id); if (out.length) { r.people = r.people.filter(i => !out.includes(i)); r.auto = r.auto.filter(i => !out.includes(i)); }
   const solo = soloOf(r);
   if (!p) { if (solo) { p = solo; p.name = name; p.tmp = false; } else p = addPerson(name); } else if (solo && solo !== p) mergePeople(solo, p);
   if (p.tmp) { p.name = name; p.tmp = false; }
-  if (!sameName(p.name, name) && !(p.alias || []).some(a => sameName(a, name))) p.alias = [...p.alias || [], name];
+  keepName(p, name);
   if (!r.people.includes(p.id)) r.people.push(p.id); r.no = r.no.filter(x => x !== p.id); r.prof = p.id; delete r.names; if (r.skip === 1) r.skip = 2;
-  const U = unknown(r); if (U.length === 1 && r.faces.length === 1) teach(r, U[0], p); return p;
+  const U = unknown(r); if (U.length === 1 && r.faces.length === 1 && !other) teach(r, U[0], p); return p;
 }
-// Po wyborze ta sama nazwa na innych nagraniach przypisuje się sama
-function choose(r, name, p) {
-  p = bind(r, name, p); let n = 0; for (const q of guessed()) if (q.names.some(x => sameName(x, name)) && !q.no.includes(p.id) && !clash(q, p)) { bind(q, name, p); n++; }
+const keepName = (p, n) => { if (n && !sameName(p.name, n) && low(p.name) !== low(n) && !(p.alias || []).some(a => sameName(a, n))) p.alias = [...p.alias || [], n]; };
+// Przy zmianie imienia nazwa profilu zostaje zapamiętana, żeby następne skany nadal trafiały do tej osoby
+function rename(p, n) { const old = p.name, keep = !p.tmp && (look(old) >= .7 || db.recs.some(r => r.prof === p.id)); p.name = n; p.tmp = false; if (keep) keepName(p, old); }
+// Pliki bez osoby, na których skan widział jedno z tych słów, także gdy nie było go wśród podpowiedzi
+const withWord = (W, p) => db.recs.filter(q => !(p && q.no.includes(p.id)) && !(p && q.people.includes(p.id) && !q.names) && [...q.names || [], ...loose(q) ? Object.keys(q.ns || {}) : []].some(t => W.some(w => sameName(w, t))));
+function spread(W, p) {
+  const L = withWord(W, p); for (const q of L) { bind(q, W.find(w => [...q.names || [], ...Object.keys(q.ns || {})].some(t => sameName(w, t))), p); q.auto = [...new Set([...q.auto || [], p.id])]; }
   // Reszta plików tej samej osoby nie potrzebuje już osobnego wyboru
   for (const q of guessed()) if (q.people.includes(p.id) && !weak(q, p.id)) delete q.names;
-  settle(); closeSheet(); toast(`Przypisano do: ${p.name}.${n ? ` Tak samo jeszcze: ${many(Array(n).fill({}))}.` : ''}`); render();
+  return L;
 }
+// Wybór przy jednym pliku powtarza się wszędzie, gdzie widać to samo słowo. W: słowo z ekranu i ewentualnie wpisana nazwa
 let naming = null;
+function choose(r, W, p) {
+  W = [...new Set([W].flat().filter(Boolean))]; naming = { r }; const main = W.at(-1);
+  p = bind(r, main, p); for (const w of W) keepName(p, w); naming = null; const L = spread(W, p);
+  settle(); tidy(); closeSheet(); toast(`Przypisano do: ${p.name}.${L.length ? ` Tak samo jeszcze: ${many(L)}.` : ''}`); render();
+}
 function profileSheet(r, name = '') {
-  naming = r; const q = soloOf(r), solo = q && !strays(r).includes(q.id) ? q : null, P = db.people.filter(p => !p.me);
-  openSheet('Czyj to profil?', `<form id="f-name"><label>Nazwa profilu<input name="n" value="${h(name)}" autocomplete="off" autocapitalize="off" required maxlength="40"></label><button class="btn main">${solo ? `Nazwij tak pozycję ${h(solo.name)}` : 'Zapisz jako nową osobę'}</button></form>${P.length ? `<h3>Albo dopisz do istniejącej</h3>${peopleChips(p => !p.me, 'name-put')}` : ''}${name ? `<button class="btn" data-act="name-not" data-n="${h(name)}">To nie jest nazwa tej osoby</button><p class="soft">Na przykład Twój własny nick albo napis serwisu. Apka przestanie go brać pod uwagę.</p>` : ''}`);
+  naming = { r, word: name }; const n = name ? withWord([name]).filter(q => q !== r).length : 0, q = soloOf(r), solo = q && !strays(r).includes(q.id) ? q : null, P = db.people.filter(p => !p.me);
+  openSheet('Czyj to profil?', `${name ? `<p class="soft">Zapamiętam słowo <b>${h(name)}</b> przy wybranej osobie${n ? ` i tak samo przypiszę inne pliki, na których je widać: ${n}` : ''}.</p>` : ''}<form id="f-name"><label>Nazwa profilu<input name="n" value="${h(name)}" autocomplete="off" autocapitalize="off" required maxlength="40"></label><button class="btn main">${solo ? `Nazwij tak pozycję ${h(solo.name)}` : 'Zapisz jako nową osobę'}</button></form>${P.length ? `<h3>Albo dopisz do istniejącej</h3>${peopleChips(p => !p.me, 'name-put')}` : ''}${name ? `<button class="btn" data-act="name-not" data-n="${h(name)}">To nie jest nazwa tej osoby</button><p class="soft">Na przykład Twój własny nick albo napis serwisu. Apka przestanie go brać pod uwagę.</p>` : ''}`);
 }
 // Pliki jednej pozycji „Osoba N” to jeden wybór; najpierw nazwy widoczne na największej liczbie plików
 function nameGroups() {
@@ -267,13 +280,13 @@ function autoNames() {
     for (const { g, c } of decide(nameGroups())) {
       const name = [...c.spell].sort((a, b) => b[1] - a[1])[0][0];
       for (const r of g.L) {
-        if (!r.names?.some(t => sameName(t, name))) continue; const p = byProfile(name); if (p && (r.no.includes(p.id) || clash(r, p))) continue;
+        if (!r.names?.some(t => sameName(t, name))) continue; const p = byProfile(name); if (p && (r.no.includes(p.id) || clash(r, p, name))) continue;
         const q = bind(r, name, p); r.auto = [...new Set([...r.auto || [], q.id])]; n++;
       }
     }
     if (!n) break; all += n; tidy();
   }
-  if (all) settle(); return all;
+  if (all) { settle(); tidy(); } return all;
 }
 // Reszta plików tej samej osoby nie potrzebuje już osobnego wyboru
 const tidy = () => { for (const q of guessed()) if (q.people.some(i => { const p = person(i); return p && !p.me && !p.tmp && !weak(q, i) && db.recs.some(r => r.prof === i); })) delete q.names; };
@@ -335,9 +348,10 @@ function faceGroups() {
 // Osoby założone automatycznie znikają, gdy nic już do nich nie należy
 const prune = () => { db.people = db.people.filter(p => !p.tmp || db.recs.some(r => r.people.includes(p.id))); };
 function mergePeople(from, to) {
+  const W = from.tmp || from.me || to.me ? [] : [...from.alias || [], ...look(from.name) >= .7 || db.recs.some(r => r.prof === from.id) ? [from.name] : []];
   to.cats = [...new Set([...to.cats || [], ...from.cats || []])];
   for (const r of db.recs) { if (r.prof === from.id) r.prof = to.id; if (r.people.includes(from.id)) r.people = [...new Set(r.people.map(x => x === from.id ? to.id : x))]; if (r.auto) r.auto = [...new Set(r.auto.map(x => x === from.id ? to.id : x))]; for (const f of r.faces) if (f.p === from.id) f.p = to.id; r.no = r.no.filter(x => x !== from.id && !(x === to.id && r.people.includes(x))); }
-  to.faces = [...to.faces || [], ...from.faces || []].slice(-48); to.pic ||= from.pic; db.people = db.people.filter(p => p !== from); settle();
+  to.faces = [...to.faces || [], ...from.faces || []].slice(-48); to.pic ||= from.pic; db.people = db.people.filter(p => p !== from); for (const w of W) keepName(to, w); if (W.length) spread(W, to); settle();
 }
 const addPerson = (name, o = {}) => { const p = { id: uid(), name: name.trim(), alias: [], faces: [], color: COLORS[db.people.length % COLORS.length], ...o }; db.people.push(p); for (const r of db.recs) if (!r.people.length && named(r.name, p.name)) r.people.push(p.id); save(); return p; };
 const addAct = name => { name = name.trim().replace(/\s+/g, ' '); if (!name) return; const old = db.acts.find(a => low(a.name) === low(name)); if (old) return old; const a = { id: uid(), name, color: COLORS[db.acts.length % COLORS.length] }; db.acts.push(a); return a; };
@@ -678,12 +692,15 @@ function whoSheet(r, f) {
 function picked(p) {
   const { r, f, recs, from } = picking || {}; picking = null; closeSheet();
   if (recs) {
+    const words = []; for (const x of recs) { for (const t of x.names || []) if (!words.some(w => sameName(w.t, t))) words.push({ t, r: x }); delete x.names; }
     for (const x of recs) {
       const F = from ? x.faces.filter(q => q.p === from) : unknown(x).length === 1 ? unknown(x) : [];
       if (from && from !== p.id) { x.people = x.people.filter(y => y !== from); x.no.push(from); }
       F.forEach(q => teach(x, q, p)); if (!x.people.includes(p.id)) x.people.push(p.id); x.no = x.no.filter(y => y !== p.id);
     }
-    sel = null; settle(); render(); return toast(`Przeniesiono do: ${p.name}.`);
+    sel = null; settle(); render(); toast(`Przeniesiono do: ${p.name}.`);
+    if (words.length && !p.me) openSheet('Która nazwa to ta osoba?', `<p>Dotknij nazwy widocznej na ekranie, a zapamiętam ją przy: <b>${h(p.name)}</b>. Inne pliki z tą nazwą przypiszą się tak samo.</p><div class="chips">${words.sort((a, b) => look(b.t) - look(a.t)).slice(0, 12).map(w => { const k = withWord([w.t], p).length; return `<button data-act="name-learn" data-id="${p.id}" data-r="${w.r.id}" data-n="${h(w.t)}">${h(w.t)}${k ? ` <small>+${k}</small>` : ''}</button>`; }).join('')}</div><button class="btn" data-act="close">Żadna z nich</button>`);
+    return;
   }
   if (r) { if (f) learn(r, f, p); else { if (!r.people.includes(p.id)) r.people.push(p.id); r.no = r.no.filter(x => x !== p.id); save(); } } if (route?.v === 'rec') recParts(); else render(); }
 const actsSheet = () => openSheet('Czynności', `<form id="f-acts"><label>Dodaj, każdą w osobnej linii<textarea name="t" rows="5" required></textarea></label><button class="btn main">Dodaj do listy</button></form>${db.acts.length ? `<ul class="edit">${[...db.acts].sort(byName).map(a => `<li><input data-rename="${a.id}" value="${h(a.name)}" aria-label="Nazwa czynności"><button class="ib" data-act="del-act" data-id="${a.id}" aria-label="Usuń ${h(a.name)}">${ico('bin')}</button></li>`).join('')}</ul>` : ''}`);
@@ -797,7 +814,8 @@ const A = {
   // Plus od razu otwiera systemowy wybór z galerii, razem z albumem Ukryte
   add: d => { addTo = d.to || null; leaving = Date.now(); $('#pick').click(); }, hidden: hiddenSheet, paste: () => { const p = $('#paste'); p.focus(); let ok = false; try { ok = document.execCommand('paste'); } catch { } if (!ok && $('#paste')) toast('Przytrzymaj palec w ramce i wybierz Wklej.'); },
   names: () => { sel = null; closeSheet(); const n = autoNames(); if (n) toast(`Przypisane automatycznie: ${pl(n, 'plik', 'pliki', 'plików')}.`); if (guessed().length) go({ v: 'names' }); else render(); },
-  'name-not': d => { db.set.not = [...new Set([...db.set.not || [], d.n])]; for (const r of guessed()) { r.names = r.names.filter(n => !sameName(n, d.n)); if (!r.names.length) delete r.names; } autoNames(); save(); closeSheet(); render(); }, 'name-pick': d => { const r = rec(d.id), n = d.n, p = n && byProfile(n); if (p) return choose(r, n, p); profileSheet(r, n); }, 'name-none': d => { for (const r of nameGroups().find(g => g.L.some(r => r.id === d.id))?.L || []) delete r.names; save(); render(); }, 'name-put': d => { const n = $('#f-name [name=n]').value.trim(), p = person(d.id); choose(naming, n || p.name, p); },
+  'name-not': d => { db.set.not = [...new Set([...db.set.not || [], d.n])]; for (const r of guessed()) { r.names = r.names.filter(n => !sameName(n, d.n)); if (!r.names.length) delete r.names; } autoNames(); save(); closeSheet(); render(); }, 'name-pick': d => { const r = rec(d.id), n = d.n, p = n && byProfile(n); if (p) return choose(r, n, p); profileSheet(r, n); }, 'name-none': d => { for (const r of nameGroups().find(g => g.L.some(r => r.id === d.id))?.L || []) delete r.names; save(); render(); }, 'name-put': d => { const n = $('#f-name [name=n]').value.trim(), p = person(d.id); choose(naming.r, [n, naming.word || n || p.name], p); },
+  'name-learn': d => choose(rec(d.r), d.n, person(d.id)),
   'find-name': async () => { const r = rec(route.id), R = await nameJob(r); if (!R || !rec(r.id)) return; if (autoNames()) soft(true); if (r.prof && !r.names) return toast(`To profil: ${person(r.prof)?.name}.`); if (!R.names.length) return toast('Nie widać tu nazwy profilu. Przypisz osobę ręcznie.'); if (free()) go({ v: 'names' }); else toast('Nazwy do wyboru czekają w zakładce Osoby.'); },
   'in-names': () => inScan(true), 'in-faces': () => inScan(false), 'sel-all': () => { const L = inbox(); sel = new Set(L.every(r => sel.has(r.id)) ? [] : L.map(r => r.id)); const y = scrollY; render(); scrollTo(0, y); },
   'to-inbox': () => { const L = picking.recs; picking = null; sel = null; closeSheet(); toInbox(L); render(); toast(`W folderze Nieskategoryzowane: ${many(L)}.`); },
@@ -874,16 +892,16 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('submit', e => {
   e.preventDefault(); const f = e.target, d = new FormData(f);
-  if (f.id === 'f-person') { const n = d.get('n').trim(); if (!n) return; const old = db.people.find(p => low(p.name) === low(n)); if (f.dataset.rename) { const p = person(f.dataset.rename); if (old && old !== p) { closeSheet(); mergePeople(p, old); route = { ...route, id: old.id }; render(); return toast(`Połączono z: ${old.name}.`); } p.name = n; p.tmp = false; save(); closeSheet(); return render(); } const pic = d.get('pic'), src = pic && rec($('[name=pic]:checked', f)?.dataset.r), p = old || addPerson(n); picked(p); if (pic && !(old && old.pic)) portrait(p, pic, src); }
-  if (f.id === 'f-name') { const n = d.get('n').trim(); if (n) choose(naming, n, byProfile(n)); }
-  if (f.id === 'f-merge') { const n = d.get('n').trim(), to = n && db.people.find(p => low(p.name) === low(n)) || n && person([...sel][0]); if (!to) return; if (low(to.name) !== low(n)) to.name = n; to.tmp = false; mergeSel(to); }
+  if (f.id === 'f-person') { const n = d.get('n').trim(); if (!n) return; const old = db.people.find(p => low(p.name) === low(n)); if (f.dataset.rename) { const p = person(f.dataset.rename); if (old && old !== p) { closeSheet(); mergePeople(p, old); route = { ...route, id: old.id }; render(); return toast(`Połączono z: ${old.name}.`); } rename(p, n); save(); closeSheet(); return render(); } const pic = d.get('pic'), src = pic && rec($('[name=pic]:checked', f)?.dataset.r), p = old || addPerson(n); picked(p); if (pic && !(old && old.pic)) portrait(p, pic, src); }
+  if (f.id === 'f-name') { const n = d.get('n').trim(); if (n) choose(naming.r, [naming.word, n], byProfile(n) || db.people.find(p => !p.me && low(p.name) === low(n))); }
+  if (f.id === 'f-merge') { const n = d.get('n').trim(), to = n && db.people.find(p => low(p.name) === low(n)) || n && person([...sel][0]); if (!to) return; if (low(to.name) !== low(n)) rename(to, n); to.tmp = false; mergeSel(to); }
   if (f.id === 'f-cats') {
     const L = catFor.map(person).filter(Boolean), names = L.length ? [d.get('t').trim()] : d.get('t').split(/[\n,;]+/).map(s => s.trim());
     for (const n of names) { if (!n) continue; let c = db.cats.find(c => low(c.name) === low(n)); if (!c) db.cats.push(c = { id: uid(), name: n.slice(0, 40), color: COLORS[db.cats.length % COLORS.length] }); for (const p of L) p.cats = [...new Set([...p.cats || [], c.id])]; }
     save(); if (!sel) render(); catSheet(L);
   }
   if (f.id === 'f-acts') { d.get('t').split(/[\n,;]+/).forEach(addAct); save(); actsSheet(); }
-  if (f.id === 'f-edit') { const p = person(route.id), nn = d.get('n').trim() || p.name; if (nn !== p.name) p.tmp = false; p.name = nn; p.alias = d.get('alias').split(',').map(s => s.trim()).filter(Boolean); p.color = d.get('c') || p.color; p.me = !!d.get('me'); save(); closeSheet(); render(); }
+  if (f.id === 'f-edit') { const p = person(route.id), nn = d.get('n').trim() || p.name; p.alias = d.get('alias').split(',').map(s => s.trim()).filter(Boolean); if (nn !== p.name) rename(p, nn); p.color = d.get('c') || p.color; p.me = !!d.get('me'); save(); closeSheet(); render(); }
   if (f.id === 'f-format') doFormat(d);
 });
 sheet.addEventListener('close', () => { if (sheet.dataset.kind) return; if (route?.v === 'rec') recParts(); else if (!route && tab === 'shelf') render(); });
