@@ -3,7 +3,7 @@ import { probe, thumbs, findParts, convert, cropVideo, WAYS, FORMATS, PHOTO, con
 import { scan, rank, sure, SAME, MAYBE, peopleAt, differ, chatPeople } from './faces.js';
 import { findNames, sameName, norm, look } from './names.js';
 
-export const VERSION = 24;
+export const VERSION = 25;
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const view = $('#view'), sheet = $('#sheet');
 const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -319,7 +319,10 @@ function assign(r) {
   for (;;) { const [b] = unknown(r).map(f => ({ f, s: sure(rank(f, can(f))) })).filter(x => x.s).sort((x, y) => x.s.m - y.s.m); if (!b) break; const f = b.f, p = b.s.p; { f.p = p.id; if (!r.people.includes(p.id)) { r.people.push(p.id); r.auto = [...new Set([...r.auto || [], p.id])]; n++; } } }
   return n;
 }
+// Twarze ręcznie odłączone od siebie: gdy jedna dostaje osobę, druga nie może trafić do niej sama
+function keepApart(F, p) { const K = new Set(F.map(f => f.pic)); for (const r of db.recs) for (const y of r.faces) if (!y.p && y.alien?.some(k => K.has(k)) && !y.not?.includes(p.id)) y.not = [...y.not || [], p.id]; }
 function teach(r, f, p) {
+  keepApart([f], p); if (f.not) f.not = f.not.filter(i => i !== p.id);
   const old = person(f.p); if (old && old !== p) { const D = new Set(f.d.map(String)); old.faces = (old.faces || []).filter(d => !D.has(String(d))); }
   f.p = p.id; p.faces = [...p.faces || [], ...f.d].slice(-48); p.pic ||= f.pic; r.no = r.no.filter(x => x !== p.id); if (!r.people.includes(p.id)) r.people.push(p.id);
 }
@@ -340,13 +343,13 @@ function dissolve() {
 // Nowe i niepewne twarze ułożone w grupy tej samej osoby, żeby wystarczył jeden podpis
 function faceGroups() {
   const G = []; for (const { r, f } of db.recs.flatMap(r => unknown(r).map(f => ({ r, f }))).sort((a, b) => b.f.n - a.f.n).slice(0, 400)) {
-    const [k] = rank(f, G.filter(x => !x.L.some(y => y.r === r))); if (k && k.m < SAME) k.p.L.push({ r, f }); else G.push({ id: f.pic, faces: f.d, L: [{ r, f }] });
+    const [k] = rank(f, G.filter(x => !x.L.some(y => y.r === r || y.f.alien?.includes(f.pic)))); if (k && k.m < SAME) k.p.L.push({ r, f }); else G.push({ id: f.pic, faces: f.d, L: [{ r, f }] });
   }
   return G.sort((a, b) => b.L.length - a.L.length);
 }
 // Podpis jednej twarzy obejmuje całą jej grupę, a zapamiętany wzorzec także następne skany
 function nameFace(r, f, p) {
-  const had = new Set(recsOf(p.id)), L = f.p ? [] : faceGroups().find(g => g.L.some(x => x.f === f))?.L || []; teach(r, f, p); delete r.names;
+  const had = new Set(recsOf(p.id)), L = f.p ? [] : faceGroups().find(g => g.L.some(x => x.f === f))?.L || []; keepApart(L.map(x => x.f), p); teach(r, f, p); delete r.names;
   L.filter(x => x.f !== f && !x.r.no.includes(p.id) && !x.r.faces.some(y => y.p === p.id)).forEach((x, i) => { if (i < 5) teach(x.r, x.f, p); else { x.f.p = p.id; if (!x.r.people.includes(p.id)) x.r.people.push(p.id); } delete x.r.names; });
   settle(); const N = recsOf(p.id).filter(x => !had.has(x)); toast(`${p.name}: ${N.length ? 'dodano ' + many(N) : 'twarz zapamiętana'}. Następne skany dopiszą tę osobę same.`);
 }
@@ -848,8 +851,18 @@ const A = {
   'name-face': d => { const r = rec(d.id); whoSheet(r, r.faces.find(f => f.pic === d.f)); }, 'skip-face': d => { for (const { f } of faceGroups().find(g => g.L[0].f.pic === d.f)?.L || []) f.p = '-'; save(); render(); }, 'pick-person': d => picked(person(d.id)),
   resume: () => { resume(); render(); }, 'resume-no': () => { for (const r of undone()) r.seen = true; settle(); render(); },
   // Podgląd wszystkich plików z karty: cały kadr, a w rogu twarz, która została na nim znaleziona
-  'face-all': d => { const L = faceGroups().find(g => g.L.some(x => x.f.pic === d.f))?.L; if (!L) return render(); openSheet(`Ta twarz: ${many(L.map(x => x.r))}`, `<p class="soft">W rogu widać twarz znalezioną na pliku. Dotknij, żeby otworzyć go w całości.</p><div class="peeks">${L.map(({ r, f }) => `<button data-act="face-rec" data-id="${r.id}" aria-label="${h(r.name)}">${mini(r)}${img(f.pic)}</button>`).join('')}</div><button class="btn main" data-act="close">Wróć do wyboru</button>`); },
-  'face-rec': d => { const ids = $$('.peeks button', sheet).map(b => b.dataset.id); closeSheet(); go({ v: 'rec', id: d.id, ids }); },
+  'face-all': d => { const L = faceGroups().find(g => g.L.some(x => x.f.pic === d.f))?.L; if (!L) return render(); openSheet(`Ta twarz: ${many(L.map(x => x.r))}`, `<p class="soft">${L.length > 1 ? 'Jeśli na którymś jest ktoś inny, zaznacz go krzyżykiem i odłącz. ' : ''}Dotknięcie zdjęcia otwiera je w całości.</p><div class="peeks">${L.map(({ r, f }) => `<div><button data-act="face-rec" data-id="${r.id}" aria-label="${h(r.name)}">${mini(r)}${img(f.pic)}</button>${L.length > 1 ? `<button class="no" data-act="face-off" data-f="${f.pic}" aria-pressed="false" aria-label="To nie ta osoba: ${h(r.name)}">${ico('x')}</button>` : ''}</div>`).join('')}</div>${L.length > 1 ? `<button class="btn red" id="split" data-act="face-split" data-f="${d.f}" hidden></button>` : ''}<button class="btn main" data-act="close">Wróć do wyboru</button>`); },
+  'face-rec': d => { const ids = $$('.peeks [data-act=face-rec]', sheet).map(b => b.dataset.id); closeSheet(); go({ v: 'rec', id: d.id, ids }); },
+  'face-off': (d, e) => { e.setAttribute('aria-pressed', e.getAttribute('aria-pressed') !== 'true'); const n = $$('.peeks .no[aria-pressed=true]', sheet).length, b = $('#split'); b.hidden = !n; b.textContent = `Odłącz od tej twarzy (${n})`; },
+  // Odłączone pliki dostają własną kartę, a wpisane już imiona zostają w polach
+  'face-split': d => {
+    const L = faceGroups().find(g => g.L.some(x => x.f.pic === d.f))?.L || [], K = new Set($$('.peeks .no[aria-pressed=true]', sheet).map(b => b.dataset.f)), out = L.filter(x => K.has(x.f.pic)), rest = L.filter(x => !K.has(x.f.pic));
+    if (!out.length) return closeSheet(); if (!rest.length) return toast('Zostaw przynajmniej jeden plik. Całą kartę odrzucisz przyciskiem Pomiń.');
+    const link = (f, M) => { f.alien = [...new Set([...f.alien || [], ...M.map(x => x.f.pic)])]; }; for (const x of out) link(x.f, rest); for (const x of rest) link(x.f, out);
+    const T = new Map($$('form[data-face] input', view).map(i => [i.form.dataset.face, i.value])); if (K.has(L[0].f.pic)) { T.set(rest[0].f.pic, T.get(L[0].f.pic)); T.delete(L[0].f.pic); }
+    save(); closeSheet(); const y = scrollY; render(); scrollTo(0, y); for (const i of $$('form[data-face] input', view)) i.value = T.get(i.form.dataset.face) || '';
+    toast(`Odłączono: ${many(out.map(x => x.r))}. Mają teraz osobną kartę.`);
+  },
   'face-is': d => { const r = rec(d.id), f = r?.faces.find(f => f.pic === d.f), p = person(d.p); if (!f || !p) return render(); nameFace(r, f, p); const y = scrollY; render(); scrollTo(0, y); },
   'new-person': () => { picking = null; openSheet('Nowa osoba', '<form id="f-person"><label>Imię lub pseudonim<input name="n" autocomplete="off" required maxlength="40"></label><button class="btn main">Zapisz</button></form>'); },
   'edit-person': () => { const p = person(route.id); openSheet(p.name, `<form id="f-edit"><label>Imię lub pseudonim<input name="n" value="${h(p.name)}" required maxlength="40"></label><label>Inne nazwy w plikach, po przecinku<input name="alias" value="${h((p.alias || []).join(', '))}" autocomplete="off"></label><fieldset><legend>Kolor</legend><div class="cols">${COLORS.map(c => `<label style="--c:${c}"><input type="radio" name="c" value="${c}"${c === p.color ? ' checked' : ''} aria-label="${c}"></label>`).join('')}</div></fieldset><label class="check"><input type="checkbox" name="me"${p.me ? ' checked' : ''}><span>To ja<small>Będę na końcu listy, bez udziału w statystykach.</small></span></label><button class="btn main">Zapisz</button></form>${p.faces?.length ? '<button class="btn" data-act="forget">Zapomnij twarz</button>' : ''}<button class="btn red" data-act="del-person">Usuń osobę</button><button class="btn red" data-act="del-person-all">Usuń osobę i jej nagrania</button>`); },
