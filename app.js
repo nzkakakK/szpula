@@ -1,9 +1,9 @@
 import { get, set, del, picUrl, putPic, delPic, copyFile, removeFile, listFiles, readFile, print, TYPES } from './store.js';
 import { probe, thumbs, findParts, convert, cropVideo, WAYS, FORMATS, PHOTO, convertPhoto, drawn, jpeg, findPhotos, photoAt, photosFrom } from './media.js';
-import { scan, rank, sure, MAYBE, peopleAt, differ, chatPeople } from './faces.js';
+import { scan, rank, sure, SAME, MAYBE, peopleAt, differ, chatPeople } from './faces.js';
 import { findNames, sameName, norm, look } from './names.js';
 
-export const VERSION = 22;
+export const VERSION = 23;
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const view = $('#view'), sheet = $('#sheet');
 const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -107,7 +107,8 @@ function report(L) {
   L = L.filter(r => db.recs.includes(r)); if (!L.length) return;
   const R = others().map(p => [p, L.filter(r => r.people.includes(p.id))]).filter(x => x[1].length).sort((a, b) => b[1].length - a[1].length), U = L.filter(r => unknown(r).length), N = L.filter(r => loose(r) && !unknown(r).length);
   if (sheet.open || !lock.hidden || !route && tab === 'tasks' || ['cut', 'crop', 'shots', 'chat', 'scan', 'names'].includes(route?.v) || media && !media.paused) return toast(`Posortowano. Przypisane: ${L.filter(r => !loose(r)).length}, do podpisania: ${U.length}.`);
-  openSheet('Posortowane', `${R.map(([p, Q]) => row(p, Q)).join('')}${U.length ? `<p>Nowe lub niepewne twarze: ${many(U)}. Podobne są już razem, wystarczy je podpisać.</p><button class="btn main" data-act="sort">Podpisz twarze</button>` : ''}${N.length ? `<p>Bez rozpoznanej twarzy: ${many(N)}.</p><button class="btn" data-act="loose">Pokaż folder Nieskategoryzowane</button>` : ''}${U.length ? '' : '<button class="btn main" data-act="close">Gotowe</button>'}`);
+  if (U.length) { if (route?.v !== 'sort') go({ v: 'sort' }); return toast(`Przypisane: ${L.filter(r => !loose(r)).length}, do podpisania: ${U.length}${N.length ? `, bez twarzy: ${N.length}` : ''}.`); }
+  openSheet('Posortowane', `${R.map(([p, Q]) => row(p, Q)).join('')}${N.length ? `<p>Bez rozpoznanej twarzy: ${many(N)}.</p><button class="btn" data-act="loose">Pokaż folder Nieskategoryzowane</button>` : ''}<button class="btn main" data-act="close">Gotowe</button>`);
 }
 async function add(file, o, p, sig, move) {
   const info = await probe(file), id = o.twin?.id || uid(), ext = (file.name.match(/\.([a-z0-9]+)$/i)?.[1] || ({ video: 'mp4', photo: 'jpg' })[info.kind] || 'm4a').toLowerCase(), name = `${id}-${uid()}.${ext}`;
@@ -318,12 +319,10 @@ function assign(r) {
   for (;;) { const [b] = unknown(r).map(f => ({ f, s: sure(rank(f, can(f))) })).filter(x => x.s).sort((x, y) => x.s.m - y.s.m); if (!b) break; const f = b.f, p = b.s.p; { f.p = p.id; if (!r.people.includes(p.id)) { r.people.push(p.id); r.auto = [...new Set([...r.auto || [], p.id])]; n++; } } }
   return n;
 }
-const guess = (r, f) => { const g = rank(f, db.people.filter(q => !f.not?.includes(q.id) && !r.no.includes(q.id)))[0]; return g && g.m < MAYBE ? g.p : null; };
 function teach(r, f, p) {
   const old = person(f.p); if (old && old !== p) { const D = new Set(f.d.map(String)); old.faces = (old.faces || []).filter(d => !D.has(String(d))); }
   f.p = p.id; p.faces = [...p.faces || [], ...f.d].slice(-48); p.pic ||= f.pic; r.no = r.no.filter(x => x !== p.id); if (!r.people.includes(p.id)) r.people.push(p.id);
 }
-function learn(r, f, p) { teach(r, f, p); settle(); }
 // Znane twarze dostają osobę. Nowe i niepewne czekają na podpis, a pliki zostają w folderze Nieskategoryzowane
 function settle() {
   for (const r of db.recs) assign(r);
@@ -338,12 +337,18 @@ function dissolve() {
   }
   db.people = db.people.filter(p => !D.has(p.id));
 }
-// Nowe twarze ułożone w grupy tej samej osoby, żeby wystarczył jeden podpis
+// Nowe i niepewne twarze ułożone w grupy tej samej osoby, żeby wystarczył jeden podpis
 function faceGroups() {
   const G = []; for (const { r, f } of db.recs.flatMap(r => unknown(r).map(f => ({ r, f }))).sort((a, b) => b.f.n - a.f.n).slice(0, 400)) {
-    const g = guess(r, f), k = !g && sure(rank(f, G.filter(x => !x.g && !x.L.some(y => y.r === r))))?.p; if (k) k.L.push({ r, f }); else G.push({ id: f.pic, faces: f.d, g, L: [{ r, f }] });
+    const [k] = rank(f, G.filter(x => !x.L.some(y => y.r === r))); if (k && k.m < SAME) k.p.L.push({ r, f }); else G.push({ id: f.pic, faces: f.d, L: [{ r, f }] });
   }
-  return G.sort((a, b) => !!b.g - !!a.g || b.L.length - a.L.length);
+  return G.sort((a, b) => b.L.length - a.L.length);
+}
+// Podpis jednej twarzy obejmuje całą jej grupę, a zapamiętany wzorzec także następne skany
+function nameFace(r, f, p) {
+  const had = new Set(recsOf(p.id)), L = f.p ? [] : faceGroups().find(g => g.L.some(x => x.f === f))?.L || []; teach(r, f, p); delete r.names;
+  L.filter(x => x.f !== f && !x.r.no.includes(p.id) && !x.r.faces.some(y => y.p === p.id)).forEach((x, i) => { if (i < 5) teach(x.r, x.f, p); else { x.f.p = p.id; if (!x.r.people.includes(p.id)) x.r.people.push(p.id); } delete x.r.names; });
+  settle(); const N = recsOf(p.id).filter(x => !had.has(x)); toast(`${p.name}: ${N.length ? 'dodano ' + many(N) : 'twarz zapamiętana'}. Następne skany dopiszą tę osobę same.`);
 }
 // Osoby założone automatycznie znikają, gdy nic już do nich nie należy
 const prune = () => { db.people = db.people.filter(p => !p.tmp || db.recs.some(r => r.people.includes(p.id))); };
@@ -467,8 +472,12 @@ function inboxView() {
     : `<div class="empty">${ico('shelf')}<h2>Folder jest pusty</h2><p>Nowe pliki pojawią się tutaj po wgraniu.</p><button class="btn main" data-act="add">Dodaj pliki</button></div>`;
 }
 function sortView() {
-  top('Podpisz twarze'); const G = faceGroups().slice(0, 40);
-  view.innerHTML = G.length ? `<p class="soft">Ta sama twarz z wielu plików to jedna pozycja. Po podpisaniu jej pliki trafią do tej osoby.</p>` + G.map(({ g, L }) => { const { r, f } = L[0], id = `data-id="${r.id}" data-f="${f.pic}"`; return `<div class="face">${img(f.pic)}<div><b>${L.length > 1 ? many(L.map(x => x.r)) : h(r.name)}</b>${L.length > 1 ? '' : `<small>${day(r.date)}, ${r.kind === 'photo' ? 'zdjęcie' : clock(r.dur)}</small>`}${g ? `<p>Czy to ${h(g.name)}?</p><div class="two"><button class="btn main" data-act="face-yes" ${id} data-p="${g.id}">Tak</button><button class="btn" data-act="face-no" ${id} data-p="${g.id}">Nie</button></div>` : `<button class="btn main" data-act="name-face" ${id}>Podpisz</button>`}<button class="btn" data-act="skip-face" ${id}>Pomiń</button></div></div>`; }).join('') : `<div class="empty">${ico('face')}<h2>Wszystko podpisane</h2></div>`;
+  top('Kto to jest?'); const G = faceGroups(), many1 = db.people.length > 6;
+  // Najpierw najbardziej podobne osoby, potem te z największą liczbą plików
+  const near = ({ r, f }) => { const no = p => f.not?.includes(p.id) || r.no.includes(p.id) || r.faces.some(x => x.p === p.id), S = rank(f, db.people).map(x => x.p); return [...S, ...db.people.filter(p => !S.includes(p)).sort((a, b) => recsOf(b.id).length - recsOf(a.id).length)].filter(p => !no(p)).slice(0, many1 ? 5 : 6); };
+  view.innerHTML = G.length ? `<p class="soft">Jedna karta to jedna osoba ze wszystkich plików. Wybierz profil albo wpisz, kto to jest. Następne skany dopiszą tę osobę same.</p>` + G.slice(0, 40).map(({ L }) => { const { r, f } = L[0], id = `data-id="${r.id}" data-f="${f.pic}"`; return `<div class="face pickwho">${img(f.pic)}<div><b>${many(L.map(x => x.r))}</b><small>${L.length > 1 ? 'ta sama twarz' : h(r.name)}</small><button class="txt" data-act="skip-face" ${id}>Pomiń</button></div>
+    ${db.people.length ? `<div class="chips">${near(L[0]).map(p => `<button data-act="face-is" ${id} data-p="${p.id}" style="--c:${p.color}">${p.pic ? img(p.pic) : ''}${h(p.name)}</button>`).join('')}${many1 ? `<button data-act="name-face" ${id}>Wszystkie profile</button>` : ''}</div>` : ''}
+    <form data-face="${f.pic}" data-id="${r.id}"><input name="n" placeholder="Nowy profil: imię lub nazwa" aria-label="Nowy profil: imię lub nazwa" autocomplete="off" required maxlength="40"><button class="btn main">Dodaj</button></form></div>`; }).join('') + (G.length > 40 ? `<p class="soft">Jeszcze ${G.length - 40}. Pokażą się po podpisaniu tych.</p>` : '') : `<div class="empty">${ico('face')}<h2>Wszystko podpisane</h2></div>`;
 }
 
 /* ---------- jedno nagranie ---------- */
@@ -702,7 +711,7 @@ function picked(p) {
     if (words.length && !p.me) openSheet('Która nazwa to ta osoba?', `<p>Dotknij nazwy widocznej na ekranie, a zapamiętam ją przy: <b>${h(p.name)}</b>. Inne pliki z tą nazwą przypiszą się tak samo.</p><div class="chips">${words.sort((a, b) => look(b.t) - look(a.t)).slice(0, 12).map(w => { const k = withWord([w.t], p).length; return `<button data-act="name-learn" data-id="${p.id}" data-r="${w.r.id}" data-n="${h(w.t)}">${h(w.t)}${k ? ` <small>+${k}</small>` : ''}</button>`; }).join('')}</div><button class="btn" data-act="close">Żadna z nich</button>`);
     return;
   }
-  if (r) { if (f) learn(r, f, p); else { if (!r.people.includes(p.id)) r.people.push(p.id); r.no = r.no.filter(x => x !== p.id); save(); } } if (route?.v === 'rec') recParts(); else render(); }
+  if (r) { if (f) nameFace(r, f, p); else { if (!r.people.includes(p.id)) r.people.push(p.id); r.no = r.no.filter(x => x !== p.id); save(); } } if (route?.v === 'rec') recParts(); else render(); }
 const actsSheet = () => openSheet('Czynności', `<form id="f-acts"><label>Dodaj, każdą w osobnej linii<textarea name="t" rows="5" required></textarea></label><button class="btn main">Dodaj do listy</button></form>${db.acts.length ? `<ul class="edit">${[...db.acts].sort(byName).map(a => `<li><input data-rename="${a.id}" value="${h(a.name)}" aria-label="Nazwa czynności"><button class="ib" data-act="del-act" data-id="${a.id}" aria-label="Usuń ${h(a.name)}">${ico('bin')}</button></li>`).join('')}</ul>` : ''}`);
 function hiddenSheet() {
   openSheet('Nie widać Ukrytych?', `<p>W Ustawieniach iPhone’a otwórz Aplikacje, Zdjęcia i włącz <b>Pokaż album Ukryte</b>. Jeśli to nie pomoże, wklej pliki:</p><ol class="steps"><li>Otwórz Zdjęcia, album <b>Ukryte</b>, i odblokuj go Face ID.</li><li>Dotknij <b>Wybierz</b> i zaznacz filmy oraz zdjęcia.</li><li>Dotknij <b>Udostępnij</b>, potem <b>Kopiuj</b>.</li><li>Wróć tutaj i wklej.</li></ol><button class="btn main" data-act="paste">Wklej z Ukrytych</button><div id="paste" contenteditable="true" role="textbox" aria-label="Miejsce do wklejenia"></div><p class="soft">Nic się nie dzieje? Przytrzymaj palec w ramce wyżej i wybierz Wklej. Nic nie trafia do Plików ani do zwykłej galerii, a oryginały zostają w Ukrytych.</p><details><summary>Nie da się wkleić</summary><p>Wklejaj po kilka sztuk. Możesz też przytrzymać zaznaczone pliki w Zdjęciach, przeciągnąć je drugą ręką do Szpuli i upuścić.</p><p>Ostatnia możliwość: w Ukrytych wybierz <b>Udostępnij</b>, <b>Zachowaj w Plikach</b>, <b>Na moim iPhonie</b>. Dodaj je stamtąd i skasuj tę kopię, także z Ostatnio usuniętych.</p><button class="btn" data-act="add">Wybierz z Plików</button></details>`);
@@ -838,7 +847,7 @@ const A = {
   'off-person': d => { const r = rec(route.id); r.people = r.people.filter(x => x !== d.id); r.auto = (r.auto || []).filter(x => x !== d.id); r.no.push(d.id); for (const f of r.faces) if (f.p === d.id) f.p = null; save(); recParts(); },
   'name-face': d => { const r = rec(d.id); whoSheet(r, r.faces.find(f => f.pic === d.f)); }, 'skip-face': d => { for (const { f } of faceGroups().find(g => g.L[0].f.pic === d.f)?.L || []) f.p = '-'; save(); render(); }, 'pick-person': d => picked(person(d.id)),
   resume: () => { resume(); render(); }, 'resume-no': () => { for (const r of undone()) r.seen = true; settle(); render(); },
-  'face-yes': d => { const r = rec(d.id); learn(r, r.faces.find(f => f.pic === d.f), person(d.p)); render(); }, 'face-no': d => { const f = rec(d.id).faces.find(f => f.pic === d.f); f.not = [...f.not || [], d.p]; settle(); render(); },
+  'face-is': d => { const r = rec(d.id), f = r?.faces.find(f => f.pic === d.f), p = person(d.p); if (!f || !p) return render(); nameFace(r, f, p); const y = scrollY; render(); scrollTo(0, y); },
   'new-person': () => { picking = null; openSheet('Nowa osoba', '<form id="f-person"><label>Imię lub pseudonim<input name="n" autocomplete="off" required maxlength="40"></label><button class="btn main">Zapisz</button></form>'); },
   'edit-person': () => { const p = person(route.id); openSheet(p.name, `<form id="f-edit"><label>Imię lub pseudonim<input name="n" value="${h(p.name)}" required maxlength="40"></label><label>Inne nazwy w plikach, po przecinku<input name="alias" value="${h((p.alias || []).join(', '))}" autocomplete="off"></label><fieldset><legend>Kolor</legend><div class="cols">${COLORS.map(c => `<label style="--c:${c}"><input type="radio" name="c" value="${c}"${c === p.color ? ' checked' : ''} aria-label="${c}"></label>`).join('')}</div></fieldset><label class="check"><input type="checkbox" name="me"${p.me ? ' checked' : ''}><span>To ja<small>Będę na końcu listy, bez udziału w statystykach.</small></span></label><button class="btn main">Zapisz</button></form>${p.faces?.length ? '<button class="btn" data-act="forget">Zapomnij twarz</button>' : ''}<button class="btn red" data-act="del-person">Usuń osobę</button><button class="btn red" data-act="del-person-all">Usuń osobę i jej nagrania</button>`); },
   forget: () => { const p = person(route.id); p.faces = []; p.pic = null; save(); closeSheet(); render(); toast('Twarz zapomniana.'); },
@@ -892,6 +901,10 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('submit', e => {
   e.preventDefault(); const f = e.target, d = new FormData(f);
+  if (f.dataset.face) {
+    const n = d.get('n').trim(), r = rec(f.dataset.id), x = r?.faces.find(x => x.pic === f.dataset.face); if (!n || !x) return;
+    document.activeElement?.blur(); nameFace(r, x, db.people.find(p => low(p.name) === low(n)) || byProfile(n) || addPerson(n)); const y = scrollY; render(); return scrollTo(0, y);
+  }
   if (f.id === 'f-person') { const n = d.get('n').trim(); if (!n) return; const old = db.people.find(p => low(p.name) === low(n)); if (f.dataset.rename) { const p = person(f.dataset.rename); if (old && old !== p) { closeSheet(); mergePeople(p, old); route = { ...route, id: old.id }; render(); return toast(`Połączono z: ${old.name}.`); } rename(p, n); save(); closeSheet(); return render(); } const pic = d.get('pic'), src = pic && rec($('[name=pic]:checked', f)?.dataset.r), p = old || addPerson(n); picked(p); if (pic && !(old && old.pic)) portrait(p, pic, src); }
   if (f.id === 'f-name') { const n = d.get('n').trim(); if (n) choose(naming.r, [naming.word, n], byProfile(n) || db.people.find(p => !p.me && low(p.name) === low(n))); }
   if (f.id === 'f-merge') { const n = d.get('n').trim(), to = n && db.people.find(p => low(p.name) === low(n)) || n && person([...sel][0]); if (!to) return; if (low(to.name) !== low(n)) rename(to, n); to.tmp = false; mergeSel(to); }

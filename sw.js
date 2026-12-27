@@ -1,5 +1,5 @@
 // Po każdej zmianie plików aplikacji podbij numer wersji (tu i VERSION w app.js).
-const CACHE = 'szpula-v22';
+const CACHE = 'szpula-v23';
 // Duże, niezmienne biblioteki pobierane przy pierwszym użyciu. Zmień numer po ich podmianie.
 const LIBS = 'szpula-biblioteki-1';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'store.js', 'media.js', 'sps.js', 'faces.js', 'names.js', 'file-worker.js', 'manifest.webmanifest', 'fonts/archivo-latin-wdth-normal.woff2', 'fonts/archivo-latin-ext-wdth-normal.woff2', 'ikona-180.png', 'ikona-192.png', 'ikona-512.png'];
