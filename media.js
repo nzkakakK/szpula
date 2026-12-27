@@ -132,6 +132,71 @@ export function tidy(S, T, min, black) {
   return [...out, ...dead].sort((a, b) => a.s - b.s).map(({ s, e, off }) => ({ s, e, on: !off }));
 }
 
+/* ---------- zdjęcia z nagrania ekranu ---------- */
+const N = 64, tiny = document.createElement('canvas'); tiny.width = tiny.height = N; const tctx = tiny.getContext('2d', { willReadFrequently: true });
+function gray(src, b = [0, 0, 1, 1]) {
+  tctx.drawImage(src, b[0] * src.width, b[1] * src.height, b[2] * src.width, b[3] * src.height, 0, 0, N, N); const p = tctx.getImageData(0, 0, N, N).data, g = new Float32Array(N * N);
+  for (let i = 0; i < g.length; i++) g[i] = .3 * p[i * 4] + .59 * p[i * 4 + 1] + .11 * p[i * 4 + 2]; return g;
+}
+const apart = (a, b) => { let s = 0, n = 0; for (let i = 0; i < a.length; i++) { const d = Math.abs(a[i] - b[i]); s += d; if (d > 14) n++; } return { mean: s / a.length, part: n / a.length }; };
+const still = (a, b) => { const d = apart(a, b); return d.mean < 2 && d.part < .03; };
+const pixels = c => ({ w: c.width, h: c.height, p: c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height).data });
+const copy = (src, w) => { const k = Math.min(1, w / Math.max(src.width, src.height)), c = document.createElement('canvas'); c.width = Math.round(src.width * k); c.height = Math.round(src.height * k); c.getContext('2d', { willReadFrequently: true }).drawImage(src, 0, 0, c.width, c.height); return c; };
+// Miejsca takie same na wszystkich zdjęciach to paski i przyciski, a nie zdjęcie
+function fixed(P) {
+  if (P.length < 3) return null; const { w, h } = P[0], f = new Uint8Array(w * h);
+  for (let i = 0; i < f.length; i++) { const v = P.map(x => x.p[i * 4] + x.p[i * 4 + 1] + x.p[i * 4 + 2]).sort((a, b) => a - b), mid = v[v.length >> 1]; f[i] = v.filter(x => Math.abs(x - mid) < 36).length >= v.length * .85 ? 1 : 0; }
+  return f;
+}
+// Prostokąt samego zdjęcia (ułamki kadru): największy blok wierszy, które nie są jednolitym tłem ani stałym elementem ekranu
+function photoBox({ w, h, p }, fix) {
+  const key = i => (p[i * 4] >> 4) << 8 | (p[i * 4 + 1] >> 4) << 4 | p[i * 4 + 2] >> 4, votes = new Map();
+  for (let y = 0; y < h; y++) { const c = new Map(); for (let x = 0; x < w; x++) { const k = key(y * w + x); c.set(k, (c.get(k) || 0) + 1); } const [k, n] = [...c].reduce((a, b) => b[1] > a[1] ? b : a); if (n > w * .75) { const e = votes.get(k) || { n: 0, y }; e.n++; votes.set(k, e); } }
+  const top = [...votes].sort((a, b) => b[1].n - a[1].n)[0], at = top && top[1].n > h * .04 ? Array.from({ length: w }, (_, x) => top[1].y * w + x).find(i => key(i) === top[0]) * 4 : -1, bg = at >= 0 ? [p[at], p[at + 1], p[at + 2]] : null;
+  if (!bg && !fix) return null;
+  // Progi są ostre, bo ciemne ubranie albo cień na zdjęciu łatwo pomylić z czarnym tłem
+  const dead = i => bg && Math.abs(p[i * 4] - bg[0]) < 9 && Math.abs(p[i * 4 + 1] - bg[1]) < 9 && Math.abs(p[i * 4 + 2] - bg[2]) < 9 || fix && fix[i];
+  const block = (len, live, gap) => { let best = [0, 0], a = -1, last = -1; for (let i = 0; i <= len; i++) { if (i < len && live(i)) { if (a < 0) a = i; last = i; } else if (a >= 0 && (i === len || i - last > gap)) { if (last + 1 - a > best[1] - best[0]) best = [a, last + 1]; a = -1; } } return best; };
+  const [y0, y1] = block(h, y => { let n = 0; for (let x = 0; x < w; x++) if (dead(y * w + x)) n++; return n < w * .97; }, h * .012);
+  if (y1 - y0 < h * .15) return null;
+  const [x0, x1] = block(w, x => { let n = 0; for (let y = y0; y < y1; y++) if (dead(y * w + x)) n++; return n < (y1 - y0) * .97; }, w * .05);
+  if (x1 - x0 < w * .3) return null; if ((x1 - x0) * (y1 - y0) > w * h * .97) return null;
+  return [x0 / w, y0 / h, (x1 - x0) / w, (y1 - y0) / h];
+}
+const cropped = (src, b) => { const c = document.createElement('canvas'), x = Math.round(b[0] * src.width), y = Math.round(b[1] * src.height); c.width = Math.max(1, Math.min(src.width - x, Math.round(b[2] * src.width))); c.height = Math.max(1, Math.min(src.height - y, Math.round(b[3] * src.height))); c.getContext('2d').drawImage(src, x, y, c.width, c.height, 0, 0, c.width, c.height); return c; };
+const shot = async (t, c, box) => ({ t, box, full: await jpeg(c), cut: box ? await jpeg(cropped(c, box)) : null });
+export async function photoAt(file, t) { for await (const f of frames(file, [t], 640)) { const c = copy(f.canvas, 640); return shot(t, c, photoBox(pixels(c))); } }
+// Zdjęcie to chwila, w której ekran stoi. Przesuwanie palcem i animacje odpadają, powtórki tego samego zdjęcia też
+export async function findPhotos(file, dur, onProgress, signal) {
+  const step = Math.max(.2, dur / 3000), times = []; for (let t = 0; t < dur - .02; t += step) times.push(t);
+  const runs = []; let run = null, n = 0;
+  for await (const f of frames(file, times, 160, signal)) {
+    const g = gray(f.canvas);
+    if (run && still(run.last, g) && still(run.first, g)) { run.last = g; run.e = f.t; run.n++; } else { if (run?.n > 2) runs.push(run); run = { first: g, last: g, s: f.t, e: f.t, n: 1 }; }
+    onProgress?.(.75 * ++n / times.length);
+  }
+  if (run?.n > 2) runs.push(run);
+  const K = []; for (const r of runs) if (!K.length || !still(K.at(-1).last, r.first)) K.push(r); else if (r.n > K.at(-1).n) K[K.length - 1] = r;
+  if (!K.length) return [];
+  // Stałe elementy ekranu liczymy na najwyżej 24 kadrach rozłożonych po całym nagraniu
+  const every = Math.max(1, Math.ceil(K.length / 24)), P = []; let i = 0;
+  if (K.length > 2) for await (const f of frames(file, K.filter((_, i) => i % every === 0).map(r => r.e), 320, signal)) P.push(pixels(copy(f.canvas, 320)));
+  const fix = fixed(P), F = P[0], out = []; let grown = null;
+  for await (const f of frames(file, K.map(r => r.e), 640, signal)) {
+    const c = copy(f.canvas, 640), q = pixels(c);
+    if (fix && !grown) { grown = new Uint8Array(q.w * q.h); for (let y = 0; y < q.h; y++) for (let x = 0; x < q.w; x++) grown[y * q.w + x] = fix[Math.min(F.h - 1, y * F.h / q.h | 0) * F.w + Math.min(F.w - 1, x * F.w / q.w | 0)]; }
+    const box = photoBox(q, grown), g = gray(c, box || undefined), ratio = box ? box[2] * c.width / (box[3] * c.height) : 0;
+    onProgress?.(.75 + .25 * ++i / K.length);
+    if (out.some(o => Math.abs(o.ratio - ratio) < .05 && still(o.g, g))) continue;
+    out.push({ ...await shot(f.t, c, box), g, ratio });
+  }
+  return out.map(({ g, ratio, ...o }) => o);
+}
+// Wybrane kadry w pełnej rozdzielczości
+export async function* photosFrom(file, L, signal) {
+  let i = 0; for await (const f of frames(file, L.map(x => x.t), 1e5, signal)) { while (L[i].t !== f.t) i++; const x = L[i], c = cropped(f.canvas, x.box || [0, 0, 1, 1]); yield { x, blob: await jpeg(c, c.width, c.height, .95) }; }
+}
+
 /* ---------- cięcie i formaty ---------- */
 export const FORMATS = { mp4: ['MP4', 'video'], mov: ['MOV', 'video'], mkv: ['MKV', 'video'], webm: ['WebM', 'video'], m4a: ['M4A', 'audio'], mp3: ['MP3', 'audio'], wav: ['WAV', 'audio'] };
 const MAKE = { mp4: 'Mp4OutputFormat', mov: 'MovOutputFormat', mkv: 'MkvOutputFormat', webm: 'WebMOutputFormat', m4a: 'Mp4OutputFormat', mp3: 'Mp3OutputFormat', wav: 'WavOutputFormat' };

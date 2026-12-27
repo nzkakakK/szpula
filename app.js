@@ -1,8 +1,8 @@
 import { get, set, del, picUrl, putPic, delPic, copyFile, removeFile, listFiles, readFile, print, TYPES } from './store.js';
-import { probe, thumbs, findParts, convert, FORMATS, PHOTO, convertPhoto, drawn, jpeg } from './media.js';
+import { probe, thumbs, findParts, convert, FORMATS, PHOTO, convertPhoto, drawn, jpeg, findPhotos, photoAt, photosFrom } from './media.js';
 import { scan, rank, sure, MAYBE, peopleAt, differ } from './faces.js';
 
-export const VERSION = 8;
+export const VERSION = 9;
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const view = $('#view'), sheet = $('#sheet');
 const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -21,7 +21,7 @@ const day = t => new Date(t).toLocaleDateString('pl-PL', { day: 'numeric', month
 const iso = t => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const sum = (L, f) => L.reduce((a, x) => a + f(x), 0);
 const COLORS = ['#ff6a4d', '#7cc7e8', '#ffd66b', '#94dba9', '#c9b3f5', '#ffa3c2', '#5fd0c5', '#f2a65a'];
-const P = { clock: 'M12 3.500a8.500 8.500 0 1 0 0 17 8.500 8.500 0 0 0 0-17zM12 7.500V12l3 2', next: 'M9 5l7 7-7 7', who: 'M9 11a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM3 20c0-4 2.500-6 6-6s6 2 6 6M16 5a3 3 0 0 1 0 6M17.500 14.500c2.500.6 3.500 2.500 3.500 5.500', plus: 'M12 5v14M5 12h14', back: 'M15 5l-7 7 7 7', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5', shelf: 'M4 5h16v5H4zM4 14h16v5H4z', film: 'M4 5h16v14H4zM10 9l5 3-5 3z', bars: 'M5 20v-7M12 20V4M19 20v-11', heart: 'M12 20C5 15 3 11.500 4.500 8 6 5 10 5 12 8.500 14 5 18 5 19.500 8 21 11.500 19 15 12 20z', cut: 'M7 7l12 11M7 17L19 6M8 6a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0zM8 18a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0z', swap: 'M5 8h13l-3-3M19 16H6l3 3', out: 'M12 15V4M8 7.500L12 4l4 3.500M5 13v7h14v-7', face: 'M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M9 10v1M15 10v1M9 15c2 1.500 4 1.500 6 0', bin: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13', x: 'M6 6l12 12M18 6L6 18', play: 'M8 5l11 7-11 7z', down: 'M6 9l6 6 6-6' };
+const P = { zoom: 'M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM15.500 15.500L20 20', grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', clock: 'M12 3.500a8.500 8.500 0 1 0 0 17 8.500 8.500 0 0 0 0-17zM12 7.500V12l3 2', next: 'M9 5l7 7-7 7', who: 'M9 11a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM3 20c0-4 2.500-6 6-6s6 2 6 6M16 5a3 3 0 0 1 0 6M17.500 14.500c2.500.6 3.500 2.500 3.500 5.500', plus: 'M12 5v14M5 12h14', back: 'M15 5l-7 7 7 7', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5', shelf: 'M4 5h16v5H4zM4 14h16v5H4z', film: 'M4 5h16v14H4zM10 9l5 3-5 3z', bars: 'M5 20v-7M12 20V4M19 20v-11', heart: 'M12 20C5 15 3 11.500 4.500 8 6 5 10 5 12 8.500 14 5 18 5 19.500 8 21 11.500 19 15 12 20z', cut: 'M7 7l12 11M7 17L19 6M8 6a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0zM8 18a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0z', swap: 'M5 8h13l-3-3M19 16H6l3 3', out: 'M12 15V4M8 7.500L12 4l4 3.500M5 13v7h14v-7', face: 'M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M9 10v1M15 10v1M9 15c2 1.500 4 1.500 6 0', bin: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13', x: 'M6 6l12 12M18 6L6 18', play: 'M8 5l11 7-11 7z', down: 'M6 9l6 6 6-6' };
 const ico = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`;
 
 const EMPTY = { recs: [], people: [], acts: [], set: { faces: true }, lock: null, backup: null };
@@ -102,7 +102,7 @@ const waits = new Map();
 function report(L) {
   L = L.filter(r => db.recs.includes(r)); if (!L.length) return;
   const R = others().map(p => [p, L.filter(r => r.people.includes(p.id))]).filter(x => x[1].length).sort((a, b) => b[1].length - a[1].length), U = L.filter(r => unknown(r).length), N = L.filter(r => loose(r) && !unknown(r).length);
-  if (sheet.open || !lock.hidden || !route && tab === 'tasks' || route?.v === 'cut' || media && !media.paused) return toast(`Posortowano. Przypisane: ${L.filter(r => !loose(r)).length}, do potwierdzenia: ${U.length}.`);
+  if (sheet.open || !lock.hidden || !route && tab === 'tasks' || ['cut', 'shots'].includes(route?.v) || media && !media.paused) return toast(`Posortowano. Przypisane: ${L.filter(r => !loose(r)).length}, do potwierdzenia: ${U.length}.`);
   openSheet('Posortowane', `${R.map(([p, Q]) => row(p, Q)).join('')}${U.length ? `<p>Niepewne twarze: ${many(U)}.</p><button class="btn main" data-act="sort">Potwierdź osoby</button>` : ''}${N.length ? `<p>Bez rozpoznanej twarzy: ${many(N)}.</p><button class="btn" data-act="loose">Pokaż nieprzypisane</button>` : ''}${U.length ? '' : '<button class="btn main" data-act="close">Gotowe</button>'}`);
 }
 async function add(file, o, p, sig, move) {
@@ -190,7 +190,7 @@ function mergePeople(from, to) {
 }
 const addPerson = (name, o = {}) => { const p = { id: uid(), name: name.trim(), alias: [], faces: [], color: COLORS[db.people.length % COLORS.length], ...o }; db.people.push(p); for (const r of db.recs) if (!r.people.length && named(r.name, p.name)) r.people.push(p.id); save(); return p; };
 const addAct = name => { name = name.trim().replace(/\s+/g, ' '); if (!name) return; const old = db.acts.find(a => low(a.name) === low(name)); if (old) return old; const a = { id: uid(), name, color: COLORS[db.acts.length % COLORS.length] }; db.acts.push(a); return a; };
-async function removeRec(r) { db.recs = db.recs.filter(x => x !== r); await save(); if (!r.gone) await removeFile(r.file).catch(console.warn); await delPic(r.id); for (const f of r.faces) if (!db.people.some(p => p.pic === f.pic)) await delPic(f.pic); }
+async function removeRec(r) { forget(r.id); db.recs = db.recs.filter(x => x !== r); await save(); if (!r.gone) await removeFile(r.file).catch(console.warn); await delPic(r.id); for (const f of r.faces) if (!db.people.some(p => p.pic === f.pic)) await delPic(f.pic); }
 
 /* ---------- ekrany ---------- */
 const TABS = [['shelf', 'Osoby', 'who'], ['list', 'Zbiór', 'film'], ['stats', 'Statystyki', 'bars'], ['tasks', 'Procesy', 'clock']];
@@ -201,10 +201,10 @@ function render() {
   if (media) { media.pause(); URL.revokeObjectURL(media.src); media = null; }
   $('#tabs').innerHTML = TABS.map(([k, n, i]) => `<button data-act="tab" data-v="${k}" aria-current="${!route && tab === k}">${ico(i)}<span>${n}</span></button>`).join('') + `<button class="add" data-act="add">${ico('plus')}<span>Dodaj</span></button>`;
   tasksSync(); const v = route?.v || tab; view.className = v;
-  ({ shelf, list, stats, tasks, rec: recView, person: personView, cut: cutView, sort: sortView })[v](); hydrate(view);
+  ({ shelf, list, stats, tasks, rec: recView, person: personView, cut: cutView, shots: shotsView, sort: sortView })[v](); hydrate(view);
 }
 // Odświeżenie po zadaniu w tle: nie przerywa odtwarzania ani pisania
-function soft(faces) { if (route?.v === 'rec') { if (faces) recParts(); return; } if (route?.v === 'cut' || view.contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return; const y = scrollY; render(); scrollTo(0, y); }
+function soft(faces) { if (route?.v === 'rec') { if (faces) recParts(); return; } if (['cut', 'shots'].includes(route?.v) || view.contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return; const y = scrollY; render(); scrollTo(0, y); }
 
 const REEL = `<svg class="reel" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="19"/><path d="M20 4v7M20 29v7M6.200 12l6 3.500M27.800 24.500l6 3.500M6.200 28l6-3.500M27.800 15.500l6-3.500"/><circle class="hub" cx="20" cy="20" r="6"/></svg>`;
 const total = L => { const d = sum(L, r => r.dur); return many(L) + (d ? ', ' + long(d) : ''); };
@@ -310,7 +310,7 @@ function recParts() {
   <section><h2>Czynności</h2>${still ? '' : `<div class="seg"><button data-act="mode" data-v="" aria-pressed="${!markMode}">Całe nagranie</button><button data-act="mode" data-v="1" aria-pressed="${markMode}">Moment</button></div>${markMode ? '<p class="soft">Dotknij czynności, gdy się zaczyna, i drugi raz, gdy się kończy.</p>' : ''}`}
   <div class="chips">${[...db.acts].sort(byName).map(a => `<button data-act="act-tap" data-id="${a.id}" aria-pressed="${moment ? open.includes(a.id) : a0.includes(a.id)}" class="${moment && open.includes(a.id) ? 'live' : ''}" style="--c:${a.color}">${h(a.name)}${moment && open.includes(a.id) ? ` <small>od ${clock(r.marks.find(m => m.a === a.id && m.e == null).s)}</small>` : ''}</button>`).join('')}<button data-act="acts">${ico('plus')} Lista</button></div>
   ${M.length ? `<ul class="marks">${M.map(m => `<li style="--c:${act(m.a)?.color}"><button data-act="jump" data-t="${m.s}">${ico('play')}<b>${h(act(m.a)?.name)}</b><span>${clock(m.s)}${m.e != null ? '–' + clock(m.e) : ', trwa'}</span></button><button class="ib" data-act="del-mark" data-id="${m.id}" aria-label="Usuń zaznaczenie">${ico('x')}</button></li>`).join('')}</ul>` : ''}</section>
-  ${r.gone ? '' : `<section class="tools">${r.kind === 'photo' ? '' : `<button class="btn" data-act="cut">${ico('cut')}Potnij</button>`}<button class="btn" data-act="format">${ico('swap')}Zmień format</button><button class="btn" data-act="share">${ico('out')}Udostępnij</button>${r.kind !== 'audio' ? `<button class="btn" data-act="faces">${ico('face')}Szukaj twarzy</button>` : ''}</section>`}
+  ${r.gone ? '' : `<section class="tools">${r.kind === 'photo' ? '' : `<button class="btn" data-act="cut">${ico('cut')}Potnij</button>`}${r.kind === 'video' ? `<button class="btn" data-act="shots">${ico('grid')}Wyciągnij zdjęcia</button>` : ''}<button class="btn" data-act="format">${ico('swap')}Zmień format</button><button class="btn" data-act="share">${ico('out')}Udostępnij</button>${r.kind !== 'audio' ? `<button class="btn" data-act="faces">${ico('face')}Szukaj twarzy</button>` : ''}</section>`}
   <section><h2>Opis</h2><label>Nazwa<input id="r-name" value="${h(r.name)}"></label><label>Data<input id="r-date" type="date" value="${iso(r.date)}"></label><label>Notatka<textarea id="r-note" rows="2">${h(r.note)}</textarea></label><p class="soft">${r.kind === 'photo' ? 'Zdjęcie' : clock(r.dur)}, ${size(r.size)}, ${r.ext.toUpperCase()}${r.h ? `, ${r.w}×${r.h}` : ''}${r.vc ? `, ${({ avc: 'H.264', hevc: 'HEVC' })[r.vc] || r.vc.toUpperCase()}` : ''}</p></section>
   ${r.gone ? '' : '<button class="btn" data-act="release">Usuń plik, zostaw wpis</button>'}<button class="btn red" data-act="del-rec">${ico('bin')}${r.kind === 'photo' ? 'Usuń zdjęcie' : 'Usuń nagranie'}</button>`;
   hydrate($('#parts'));
@@ -331,6 +331,48 @@ function cutParts() {
   <label class="check"><input type="checkbox" id="c-drop"${cut.drop ? ' checked' : ''}><span>Po cięciu usuń długie nagranie</span></label>
   <button class="btn main" data-act="do-cut"${n && !(S.length === 1 && S[0].s < .1 && r.dur - S[0].e < .1) ? '' : ' disabled'}>Zapisz części (${n})</button>`;
   head();
+}
+/* ---------- zdjęcia z nagrania ---------- */
+// Wyniki czekają w pamięci do zapisania, więc w trakcie szukania można wyjść z ekranu
+const stills = new Map();
+const pic = s => URL.createObjectURL(s), ready = x => ({ ...x, on: true, whole: !x.box, fullUrl: pic(x.full), cutUrl: x.cut ? pic(x.cut) : null });
+const forget = id => { for (const x of stills.get(id)?.L || []) { URL.revokeObjectURL(x.fullUrl); if (x.cutUrl) URL.revokeObjectURL(x.cutUrl); } stills.delete(id); };
+const shown = x => x.whole ? x.fullUrl : x.cutUrl;
+function shotsView() {
+  const r = rec(route.id); if (!r) return back(); top('Wyciągnij zdjęcia');
+  view.innerHTML = `<div id="play"></div><button class="btn" data-act="shot-here">${ico('plus')}Dodaj klatkę z tej chwili</button><div id="shots"></div>`; player(r, $('#play')); shotsList();
+}
+function shotsList() {
+  const e = $('#shots'), r = rec(route?.id), S = stills.get(r?.id); if (!e || !r) return; const L = S?.L || [], n = L.filter(x => x.on).length, can = L.some(x => x.box);
+  e.innerHTML = `${S?.busy ? '<p class="soft">Szukam chwil, w których ekran stoi na jednym zdjęciu. Możesz stąd wyjść, wyniki poczekają.</p>' : L.length ? '' : `<p class="soft">${S?.done ? 'Nie widzę tu zatrzymanych zdjęć. Ustaw film na zdjęciu i dodaj klatkę ręcznie.' : ''}</p>`}
+  ${L.length ? `<h2>Zdjęcia: ${L.length}</h2><p class="soft">Dotknij, żeby pominąć. Lupa pokazuje całość.</p>
+  ${can ? `<label class="check"><input type="checkbox" id="s-crop"${L.some(x => x.box && !x.whole) ? ' checked' : ''}><span>Przytnij do samego zdjęcia<small>Bez czarnych pasów, przycisków i paska przeglądarki.</small></span></label>` : ''}
+  <div class="two"><button class="btn" data-act="shots-all" data-v="1">Zaznacz wszystkie</button><button class="btn" data-act="shots-all" data-v="">Odznacz wszystkie</button></div>
+  <div class="gal pics">${L.map((x, i) => `<div><button class="th card" data-act="shot-on" data-i="${i}" aria-pressed="${x.on}" aria-label="Zdjęcie ${i + 1}, ${clock(x.t)}"><img src="${shown(x)}" alt=""><em>${clock(x.t)}</em></button><button class="ib" data-act="shot-see" data-i="${i}" aria-label="Powiększ zdjęcie ${i + 1}">${ico('zoom')}</button></div>`).join('')}</div>
+  <label class="check"><input type="checkbox" id="s-drop"${S.drop ? ' checked' : ''}><span>Po zapisaniu usuń nagranie</span></label>` : ''}
+  ${S?.busy ? '' : '<button class="btn" data-act="shots-find">Szukaj jeszcze raz</button>'}${L.length ? `<div class="selbar"><b>Wybrane: ${n}</b><button class="btn main" data-act="shots-save"${n ? '' : ' disabled'}>Zapisz zdjęcia</button></div>` : ''}`;
+}
+async function shotsFind(r) {
+  const old = stills.get(r.id); if (old?.busy) return; const S = { L: (old?.L || []).filter(x => x.own), busy: true, drop: old?.drop }; for (const x of old?.L || []) if (!x.own) { URL.revokeObjectURL(x.fullUrl); if (x.cutUrl) URL.revokeObjectURL(x.cutUrl); } stills.set(r.id, S); shotsList();
+  const L = await job('Szukam zdjęć: ' + r.name, async (p, sig) => findPhotos(await readFile(r), r.dur, p, sig), { again: false });
+  S.busy = false; if (stills.get(r.id) !== S) return; if (L) { S.done = true; S.L = [...S.L, ...L.map(ready)].sort((a, b) => a.t - b.t); }
+  if (route?.v === 'shots' && route.id === r.id) shotsList(); if (L) toast(L.length ? `Znalezione zdjęcia: ${L.length}.` : 'Nie znalazłem zatrzymanych zdjęć.');
+}
+async function shotsSave() {
+  const r = rec(route.id), S = stills.get(r.id), L = S.L.filter(x => x.on).map(x => ({ t: x.t, box: x.whole ? null : x.box })), drop = S.drop, saved = new Map(); back(); toast(`Zapisuję ${pl(L.length, 'zdjęcie', 'zdjęcia', 'zdjęć')}. Nie zamykaj apki.`);
+  const one = r.people.filter(person).length === 1 ? r.people : [];
+  // Ponowienie po przerwaniu pomija to, co już jest zapisane
+  const all = await job('Wyciągam zdjęcia: ' + r.name, async (p, sig) => {
+    const left = L.filter(x => !saved.has(x)); if (left.length) for await (const { x, blob } of photosFrom(await readFile(r), left, sig)) {
+      const n = L.indexOf(x) + 1, name = `${r.name}, zdjęcie ${n}`;
+      saved.set(x, await add(new File([blob], name + '.jpg', { type: 'image/jpeg' }), { name, date: r.date + Math.round(x.t * 1000), hint: one, people: db.set.faces ? [] : one, acts: r.acts }, () => {}, sig)); p(saved.size / L.length);
+    }
+    if (saved.size < L.length) throw Object.assign(new Error(`zapisano ${saved.size} z ${L.length}`), { plain: true }); forget(r.id); return true;
+  });
+  const R = [...saved.values()]; if (all && drop && rec(r.id)) { await removeRec(r); if (route?.id === r.id) back(); }
+  if (!all) { if (R.length) toast(`Zapisano ${R.length} z ${L.length}. Nagranie zostało.`); soft(); return; }
+  if (R.some(x => waits.has(x.id))) { toast('Zdjęcia zapisane. Teraz rozpoznaję osoby.'); await Promise.all(R.map(x => waits.get(x.id))); soft(); return report(R); }
+  toast(`Zapisano: ${pl(R.length, 'zdjęcie', 'zdjęcia', 'zdjęć')}.`); soft();
 }
 const okFmt = r => { const f = { m4v: 'mp4', aac: 'm4a', flac: 'm4a', ogg: 'm4a', opus: 'm4a', ts: 'mp4' }[r.ext] || r.ext; return FORMATS[f] ? f : r.kind === 'video' ? 'mp4' : 'm4a'; };
 async function make(r, o, extra, p, sig) {
@@ -516,6 +558,11 @@ const A = {
   'share-go': async () => { const r = rec(route.id); await share([await readFile(r, safe(r.name) + '.' + r.ext)]); closeSheet(); }, faces: () => { faceJob(rec(route.id), true); }, format: formatSheet,
   release: () => { const r = rec(route.id); confirmSheet('Usunąć plik?', 'Z apki zniknie plik, a zostaną miniatura, osoby, czynności i statystyki. Upewnij się, że masz oryginał.', 'Usuń plik', async () => { r.gone = true; await save(); await removeFile(r.file).catch(console.warn); render(); }); },
   'del-rec': () => { const r = rec(route.id); confirmSheet(r.kind === 'photo' ? 'Usunąć zdjęcie?' : 'Usunąć nagranie?', 'Zniknie z apki na zawsze. Oryginał w galerii zostaje.', 'Usuń', async () => { back(); await removeRec(r); render(); }); },
+  shots: () => { const r = rec(route.id); go({ v: 'shots', id: r.id }); if (!stills.has(r.id)) shotsFind(r); }, 'shots-find': () => shotsFind(rec(route.id)), 'shots-save': () => shotsSave(),
+  'shot-on': d => { const x = stills.get(route.id).L[d.i]; x.on = !x.on; shotsList(); }, 'shots-all': d => { for (const x of stills.get(route.id).L) x.on = !!d.v; shotsList(); },
+  'shot-see': d => { const x = stills.get(route.id).L[d.i]; openSheet(`Zdjęcie ${+d.i + 1}`, `<img class="see" src="${shown(x)}" alt="">${x.box ? `<button class="btn" data-act="shot-whole" data-i="${d.i}">${x.whole ? 'Przytnij do zdjęcia' : 'Pokaż cały ekran'}</button>` : ''}<button class="btn main" data-act="close">Gotowe</button>`); },
+  'shot-whole': d => { const x = stills.get(route.id).L[d.i]; x.whole = !x.whole; shotsList(); A['shot-see'](d); },
+  'shot-here': async () => { const r = rec(route.id), t = at(); media?.pause(); const x = await photoAt(await readFile(r), t).catch(e => { console.error(e); }); if (!x) return toast('Nie udało się odczytać tej klatki.'); const S = stills.get(r.id) || { L: [] }; stills.set(r.id, S); S.L = [...S.L.filter(y => y.t !== t), { ...ready(x), own: true }].sort((a, b) => a.t - b.t); shotsList(); toast('Dodano klatkę.'); },
   cut: () => { cut = null; go({ v: 'cut', id: route.id }); }, 'split-here': () => { const t = at(), i = cut.segs.findIndex(s => t > s.s + .3 && t < s.e - .3); if (i < 0) return toast('Ustaw film w miejscu, gdzie ma być cięcie.'); const s = cut.segs[i]; cut.segs.splice(i, 1, { ...s, e: t }, { ...s, s: t }); cutParts(); },
   'find-parts': async () => { const r = rec(route.id), c = cut; media?.pause(); const S = await job('Szukam granic nagrań', async (p, sig) => findParts(await readFile(r), r.dur, { level: c.level, min: c.min, ...db.set.faces && { who: peopleAt, differ } }, p, sig), { again: false }); if (!S || cut !== c) return; c.segs = S; cutParts(); const n = S.filter(s => s.on).length; toast(n > 1 ? `Znaleziono ${pl(n, 'nagranie', 'nagrania', 'nagrań')}. Sprawdź podział przed zapisem.` : 'Wygląda na jedno nagranie. Zwiększ czułość albo utnij ręcznie.'); },
   'by-marks': () => { const r = rec(route.id); cut.segs = r.marks.map(m => ({ s: m.s, e: m.e ?? r.dur, on: true })).filter(s => s.e - s.s > .3).sort((a, b) => a.s - b.s); cutParts(); },
@@ -533,6 +580,7 @@ document.addEventListener('change', e => {
   if (t.id === 'r-name' && t.value.trim()) { r.name = t.value.trim(); save(); } if (t.id === 'r-note') { r.note = t.value; save(); } if (t.id === 'r-date' && t.value) { r.date = +new Date(t.value + 'T12:00'); save(); }
   if (t.id === 'c-level') { cut.level = +t.value; cut.more = true; } if (t.id === 'c-min') { cut.min = +t.value; cut.more = true; } if (t.id === 'c-exact') cut.exact = t.checked; if (t.id === 'c-drop') cut.drop = t.checked;
   if (t.id === 's-prefix' && t.value.trim()) { const old = prefix() + ' ', w = t.value.trim(); for (const p of db.people) if (p.tmp && p.name.startsWith(old)) p.name = w + ' ' + p.name.slice(old.length); db.set.prefix = w; save(); render(); }
+  if (t.id === 's-crop') { for (const x of stills.get(route.id).L) x.whole = !x.box || !t.checked; shotsList(); } if (t.id === 's-drop') stills.get(route.id).drop = t.checked;
   if (t.id === 's-faces') { db.set.faces = t.checked; save(); } if (t.id === 'fmt') $('#f-video').hidden = FORMATS[t.value][1] === 'audio';
   if (t.dataset.rename && t.value.trim()) { act(t.dataset.rename).name = t.value.trim(); save(); }
 });

@@ -99,3 +99,4 @@ dialog .prow { margin-top: 8px }
 #view .acts2 { margin: 0 0 14px } .acts2 .btn { margin-top: 0 }
 .prow[aria-pressed] { box-shadow: inset 0 0 0 2px #4a4f75 } .prow[aria-pressed=true] { box-shadow: inset 0 0 0 3px var(--main); background: var(--box2) } .prow[aria-pressed] .go { visibility: hidden }
 .left { padding: 12px; margin-bottom: 10px; background: var(--box); border-radius: 10px }
+.pics > div { position: relative; min-width: 0 } .pics .th { width: 100% } .pics .ib { position: absolute; top: 0; right: 0; filter: drop-shadow(0 0 3px #000) } .see { display: block; max-width: 100%; max-height: 60vh; margin: 0 auto 12px; border-radius: 5px }
