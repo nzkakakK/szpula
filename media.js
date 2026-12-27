@@ -67,7 +67,7 @@ export async function thumbs(file, times, size = 480) { const r = []; for await 
 
 /* ---------- granice nagrań ---------- */
 const small = document.createElement('canvas'); small.width = small.height = 32; const sctx = small.getContext('2d', { willReadFrequently: true });
-function look(canvas) {
+export function look(canvas) {
   sctx.drawImage(canvas, 0, 0, 32, 32); const p = sctx.getImageData(0, 0, 32, 32).data, hist = new Float32Array(64), grid = new Float32Array(64);
   for (let i = 0; i < 1024; i++) { const r = p[i * 4], g = p[i * 4 + 1], b = p[i * 4 + 2]; hist[(r >> 6) << 4 | (g >> 6) << 2 | b >> 6] += 1 / 1024; grid[(i >> 7) << 3 | (i & 31) >> 2] += (.3 * r + .59 * g + .11 * b) / 16; }
   return { hist, grid };

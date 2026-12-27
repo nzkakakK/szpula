@@ -1,5 +1,5 @@
 // Rozpoznawanie twarzy w całości na telefonie: klatki -> twarze -> grupy tej samej osoby.
-import { frames, drawn } from './media.js';
+import { frames, drawn, look as glance, diff } from './media.js';
 let ready;
 const load = () => ready ||= (async () => {
   const f = await import('./vendor/face/face-api.js'); await f.tf.setBackend('webgl').catch(() => f.tf.setBackend('cpu')); await f.tf.ready();
@@ -12,7 +12,7 @@ const canvas = (w, h) => { const c = document.createElement('canvas'); c.width =
 
 // Obrót całej klatki; margin dokłada tło, bo wykrywacz gubi twarze wypełniające kadr
 function turn(src, deg, margin = 0) {
-  const q = deg % 180, m = 1 + margin, c = canvas((q ? src.height : src.width) * m, (q ? src.width : src.height) * m), x = c.getContext('2d');
+  const a = deg * Math.PI / 180, C = Math.abs(Math.cos(a)), D = Math.abs(Math.sin(a)), m = 1 + margin, c = canvas((src.width * C + src.height * D) * m, (src.width * D + src.height * C) * m), x = c.getContext('2d');
   x.fillStyle = '#777'; x.fillRect(0, 0, c.width, c.height); x.translate(c.width / 2, c.height / 2); x.rotate(deg * Math.PI / 180); x.drawImage(src, -src.width / 2, -src.height / 2); return c;
 }
 // Ciemne ujęcia rozjaśniamy, inaczej twarze giną w cieniu
@@ -46,14 +46,15 @@ async function upright(f, src, det) {
   for (const [i, j] of pick) { const m = P[2][i], n = P[3][j]; e += Math.hypot(m.x + n.x, m.y - n.y); for (const [k, a] of [[0, -.3], [1, .3]]) { const q = P[k][i]; e += Math.hypot(q.x - (m.x * Math.cos(a) - m.y * Math.sin(a)), q.y - (m.x * Math.sin(a) + m.y * Math.cos(a))); } }
   return e / 15 / 112;
 }
-async function faces(f, src, deep, st) {
-  const opt = new f.SsdMobilenetv1Options({ minConfidence: .35 }), img = light(src), found = [];
+// loose: także twarze rozmyte, zasłonięte i mocno przechylone. Są oznaczone jako słabe (weak), bo same nie wystarczą, żeby kogoś rozpoznać
+async function faces(f, src, deep, st, loose) {
+  const opt = new f.SsdMobilenetv1Options({ minConfidence: loose ? .2 : .35 }), img = light(src), found = [];
   const look = async (deg, margin) => {
     const c = turn(img, deg, margin), t = -deg * Math.PI / 180;
     for (const x of await f.detectAllFaces(c, opt).withFaceLandmarks()) {
       const b = x.detection.box, s = Math.max(b.width, b.height); if (Math.min(b.width, b.height) < 36) continue;
-      const err = await upright(f, c, x); if (err > .055) continue;
-      const dx = b.x + b.width / 2 - c.width / 2, dy = b.y + b.height / 2 - c.height / 2, hit = { x, c, s, err, deg, cx: dx * Math.cos(t) - dy * Math.sin(t), cy: dx * Math.sin(t) + dy * Math.cos(t) };
+      const err = await upright(f, c, x); if (err > (loose ? .12 : .055)) continue;
+      const dx = b.x + b.width / 2 - c.width / 2, dy = b.y + b.height / 2 - c.height / 2, hit = { x, c, s, err, deg, weak: err > .055 || x.detection.score < .35, cx: dx * Math.cos(t) - dy * Math.sin(t), cy: dx * Math.sin(t) + dy * Math.cos(t) };
       // Ta sama twarz widziana w kilku obrotach: zostaje ten, w którym stoi prosto
       const i = found.findIndex(h => Math.hypot(h.cx - hit.cx, h.cy - hit.cy) < .6 * Math.max(h.s, s)); if (i < 0) found.push(hit); else if (found[i].err > hit.err) found[i] = hit;
     }
@@ -62,10 +63,13 @@ async function faces(f, src, deep, st) {
   // W filmie pełny komplet obrotów co trzecią klatkę; pomiędzy nimi te, w których już kogoś widać
   const full = !st || st.i++ % 3 === 0 || !st.seen.size; for (const deg of full ? [0, 90, 270] : st.seen) await look(deg, 0);
   if (!full && !found.length) for (const deg of [0, 90, 270]) if (!st.seen.has(deg)) await look(deg, 0);
-  if (!found.length) await look(180, 0);
-  if (!found.length && deep) for (const deg of [0, 90, 270]) await look(deg, .8);
-  if (st) for (const h of found) st.seen.add(h.deg);
-  const R = []; for (const h of found) R.push(await describe(f, h.c, h.x, h.err)); return R;
+  const none = () => !found.some(h => !h.weak);
+  if (none()) await look(180, 0);
+  // Głowa przechylona na bok gubi się między pełnymi obrotami
+  if (loose && none()) for (const deg of [-40, 40]) await look(deg, 0);
+  if (none() && deep) for (const deg of [0, 90, 270]) await look(deg, .8);
+  if (st) for (const h of found) if (h.deg % 90 === 0 && !h.weak) st.seen.add(h.deg);
+  const R = []; for (const h of found) R.push({ ...await describe(f, h.c, h.x, h.err), weak: h.weak, x: h.cx, y: h.cy, s: h.s }); return R;
 }
 function add(G, L, t) {
   // Dwie twarze z tej samej klatki to na pewno dwie osoby
@@ -123,19 +127,75 @@ export async function peopleAt(file, a, b, signal) {
 export const differ = (A, B) => A.length > 0 && B.length > 0 && !A.some(a => B.some(b => gap(a.f, b.f) < MAYBE));
 
 /* ---------- osoby na nagraniu z wideoczatu ---------- */
+// Ta sama osoba w ruchu: twarz się rozmywa, odwraca i zmienia, więc oprócz podobieństwa liczy się ciągłość położenia i to samo ujęcie
+const close = (g, d) => Math.min(...g.f.map(e => dist(e.d, d)));
+class Track {
+  constructor(step) { this.step = step; this.G = []; this.O = []; this.weak = []; }
+  // Chwile zmiany ujęcia: skok obrazu dużo większy niż zwykły ruch w okolicy
+  cuts() {
+    const O = this.O.sort((a, b) => a.t - b.t), D = O.map((o, i) => i ? diff(O[i - 1].l, o.l) : 0); let n = 0;
+    O.forEach((o, i) => { const N = D.slice(Math.max(1, i - 6), i + 7).sort((a, b) => a - b); if (i && D[i] > Math.max(.12, 2.5 * (N[N.length >> 1] || 0))) n++; o.sc = n; }); return n;
+  }
+  add(t, l, F) {
+    const prev = this.O.at(-1), jump = !prev || diff(prev.l, l) > .2, o = { t, l, n: 0 }; this.O.push(o); const used = [], S = F.filter(x => !x.weak).sort((a, b) => b.q - a.q); o.n = S.length;
+    for (const x of S) {
+      let g = null, best = 9; for (const k of this.G) {
+        if (used.includes(k)) continue; const m = close(k, x.d), h = k.h.at(-1), dt = t - h.t;
+        const near = Math.hypot(h.x - x.x, h.y - x.y) < 1.3 * Math.max(h.s, x.s) && Math.max(h.s / x.s, x.s / h.s) < 2.2, alone = S.length === 1 && h.n === 1;
+        if ((m < SAME || !jump && dt > 0 && dt <= 2.5 * this.step && (near || alone) && m < .66) && m < best) { best = m; g = k; }
+      }
+      if (!g) this.G.push(g = { f: [], n: 0, h: [], apart: new Set() }); for (const u of used) { u.apart.add(g); g.apart.add(u); } used.push(g);
+      g.n++; g.h.push({ t, x: x.x, y: x.y, s: x.s, n: S.length }); g.f.push({ d: x.d, q: x.q }); g.f.sort((a, b) => b.q - a.q).splice(8); if (!(g.q > x.q)) { g.q = x.q; g.canvas = x.chip; }
+    }
+    for (const x of F) if (x.weak) this.weak.push({ t, d: x.d });
+  }
+  scene(t) { let r = 0; for (const o of this.O) { if (o.t > t + .01) break; r = o.sc; } return r; }
+  join(a, b) {
+    const { G } = this; a.n += b.n; a.h = [...a.h, ...b.h].sort((x, y) => x.t - y.t); a.f = [...a.f, ...b.f].sort((x, y) => y.q - x.q).slice(0, 8); if (b.q > a.q) { a.q = b.q; a.canvas = b.canvas; }
+    for (const k of b.apart) { k.apart.delete(b); k.apart.add(a); a.apart.add(k); } G.splice(G.indexOf(b), 1);
+  }
+  settle(known) {
+    this.cuts(); const { G } = this, sc = g => new Set(g.h.map(h => this.scene(h.t)));
+    for (let again = true; again;) {
+      again = false; let best = null;
+      for (let i = 0; i < G.length; i++) for (let j = i + 1; j < G.length; j++) if (!G[i].apart.has(G[j])) { const m = gap(G[j].f, G[i].f), A = m < .64 && m >= SAME ? sc(G[i]) : null; if ((m < SAME || A && [...sc(G[j])].some(x => A.has(x))) && !(best && best.m <= m)) best = { m, i, j }; }
+      if (best) { this.join(G[best.i], G[best.j]); again = true; }
+    }
+    for (const g of G) g.p = known(g.f.map(x => x.d));
+    for (let a = 0; a < G.length; a++) for (let b = G.length - 1; b > a; b--) if (G[a].p && G[a].p === G[b].p && !G[a].apart.has(G[b])) this.join(G[a], G[b]);
+    // Słabe twarze tylko potwierdzają obecność kogoś, kogo w tym ujęciu już rozpoznano
+    for (const g of G) g.T = new Set(g.h.map(h => h.t));
+    for (const w of this.weak) { const s = this.scene(w.t), [b] = G.filter(g => !g.T.has(w.t)).map(g => ({ g, m: close(g, w.d) })).filter(x => x.m < SAME + .04 || x.m < .72 && x.g.h.some(h => Math.abs(h.t - w.t) < 13 && this.scene(h.t) === s)).sort((x, y) => x.m - y.m); if (b) b.g.T.add(w.t); }
+  }
+  // Fragmenty jednej osoby. Dopóki trwa to samo ujęcie i nie pojawia się nikt nowy, odwrócenie się lub wyjście z kadru na chwilę ich nie przerywa
+  runs(g) {
+    const R = [], T = [...g.T].sort((a, b) => a - b);
+    for (const t of T) {
+      const r = R.at(-1), d = r && t - r.e, one = r && this.scene(r.e) === this.scene(t);
+      const other = r && d > this.step * 1.5 && this.G.some(k => k !== g && k.n > 1 && !k.T.has(r.e) && !k.T.has(t) && [...k.T].some(x => x > r.e && x < t));
+      if (r && !other && d <= (one ? 40 : 12.1)) { r.e = t; r.n++; } else R.push({ s: t, e: t, n: 1 });
+    }
+    return R;
+  }
+}
 // Dla każdej osoby fragmenty, w których widać ją bez przerwy dłużej niż min sekund. known podaje osobę z katalogu dla wzorców twarzy
 export async function chatPeople(file, dur, min, known, onProgress, signal) {
-  const f = await load(), G = [], st = { i: 0, seen: new Set() }, step = 4, T = []; for (let t = Math.min(step, dur) / 2; t < dur - .05; t += step) T.push(t);
-  let i = 0; for await (const fr of frames(file, T, 960, signal)) { add(G, await faces(f, fr.canvas, false, st), fr.t); onProgress?.(.85 * ++i / T.length); await new Promise(r => setTimeout(r)); }
-  merge(G); for (const g of G) g.p = known(g.f.map(x => x.d));
-  for (let a = 0; a < G.length; a++) for (let b = G.length - 1; b > a; b--) if (G[a].p && G[a].p === G[b].p && !G[a].apart.has(G[b])) join(G, a, b);
-  // Odwrócona głowa gubi twarz na chwilę, więc dwie puste próbki z rzędu nie przerywają fragmentu
-  const L = G.filter(g => g.q > .25).map(g => { const R = []; for (const t of [...g.t].sort((x, y) => x - y)) if (R.length && t - R.at(-1).e < step * 3 + .1) { R.at(-1).e = t; R.at(-1).n++; } else R.push({ s: t, e: t, n: 1 }); return { g, R: R.filter(r => r.n > 1 && r.e - r.s + 2 * step > min) }; });
-  const all = L.reduce((a, x) => a + x.R.length, 0); let done = 0;
-  const seen = async (g, t) => { await new Promise(r => setTimeout(r)); for await (const fr of frames(file, [t], 960, signal)) return (await faces(f, fr.canvas, false, st)).some(x => Math.min(...g.f.map(e => dist(e.d, x.d))) < SAME + .05); return false; };
-  // Dokładna chwila pojawienia się i zniknięcia, z dokładnością do ćwierci sekundy
-  const edge = async (g, out, here) => { for (let k = 0; k < 4; k++) { const m = (out + here) / 2; if (await seen(g, m)) here = m; else out = m; } return here; };
-  for (const { g, R } of L) for (const r of R) { r.s = await edge(g, Math.max(0, r.s - step), r.s); r.e = await edge(g, Math.min(dur, r.e + step), r.e); if (r.s < .3) r.s = 0; if (dur - r.e < .3) r.e = dur; onProgress?.(.85 + .15 * ++done / all); }
-  const long = L.map(({ g, R }) => ({ p: g.p, canvas: g.canvas, n: g.n, segs: R.filter(r => r.e - r.s > min).map(({ s, e }) => ({ s, e, on: true })) }));
-  return { L: long.filter(x => x.segs.length).sort((a, b) => b.n - a.n), short: long.filter(x => !x.segs.length && x.n > 1).length };
+  const f = await load(), step = dur > 2700 ? 4 : dur > 1200 ? 3 : 2, K = new Track(step), st = { i: 0, seen: new Set() }, T = []; for (let t = Math.min(step, dur) / 2; t < dur - .05; t += step) T.push(t);
+  const pass = async (T, deep, from, to) => { let i = 0; for await (const fr of frames(file, T, 960, signal)) { K.add(fr.t, glance(fr.canvas), await faces(f, fr.canvas, deep, st, true)); onProgress?.(from + (to - from) * ++i / T.length); await new Promise(r => setTimeout(r)); } };
+  await pass(T, false, 0, .7); K.settle(known);
+  const good = g => g.q > .25 || g.n > 3 && g.q > .1, all = () => K.G.filter(good).map(g => ({ g, R: K.runs(g).filter(r => r.n > 1) }));
+  // Długie ujęcia, w których nikogo pewnego nie ma, sprawdzamy drugi raz w innych chwilach i dokładniej
+  const O = K.O, L0 = all().flatMap(x => x.R).filter(r => r.e - r.s + step > min), miss = []; for (let a = 0; a < O.length;) { let b = a; while (O[b + 1]?.sc === O[a].sc) b++; if (O[b].t - O[a].t + step > min) for (let i = a; i < b; i++) { const t = (O[i].t + O[i + 1].t) / 2; if (!L0.some(r => t > r.s && t < r.e)) miss.push(t); } a = b + 1; }
+  if (miss.length) { const k = Math.ceil(miss.length / 150); await pass(miss.filter((_, i) => i % k === 0), true, .7, .88); K.settle(known); }
+  const L = all().map(({ g, R }) => ({ g, R: R.filter(r => r.e - r.s + 2 * step > 5) })), count = L.reduce((a, x) => a + x.R.length, 0); let done = 0;
+  const at = async t => { await new Promise(r => setTimeout(r)); for await (const fr of frames(file, [t], 960, signal)) return fr.canvas; };
+  // Dokładna chwila pojawienia się i zniknięcia, z dokładnością do ćwierci sekundy. Przy zmianie ujęcia rozstrzyga sam obraz, bo twarz w ruchu bywa nieczytelna
+  const edge = async (g, out, here) => {
+    if (Math.abs(out - here) < .3) return here; const near = t => K.O.reduce((a, o) => Math.abs(o.t - t) < Math.abs(a.t - t) ? o : a), A = near(out), B = near(here), cut = A.sc !== B.sc;
+    for (let k = 0; k < 4; k++) { const m = (out + here) / 2, c = await at(m); if (!c) break; const l = cut && glance(c); if (cut ? diff(l, B.l) < diff(l, A.l) : (await faces(f, c, false, st, true)).some(x => close(g, x.d) < .66)) here = m; else out = m; } return here;
+  };
+  for (const { g, R } of L) for (const r of R) { r.s = await edge(g, Math.max(0, r.s - step), r.s); r.e = await edge(g, Math.min(dur, r.e + step), r.e); if (r.s < .3) r.s = 0; if (dur - r.e < .3) r.e = dur; onProgress?.(.88 + .12 * ++done / count); }
+  // short: osoby, których żaden fragment nie sięga min; można je pokazać na życzenie
+  const out = L.map(({ g, R }) => ({ p: g.p, canvas: g.canvas, n: g.T.size, segs: R.map(({ s, e }) => ({ s, e, on: true })) })).filter(x => x.segs.length).sort((a, b) => b.n - a.n), is = r => r.e - r.s > min;
+  return { L: out.filter(x => x.segs.some(is)).map(x => ({ ...x, segs: x.segs.filter(is) })), short: out.filter(x => !x.segs.some(is)), dbg: globalThis.DBG && { O: K.O.map(o => [o.t, o.sc, o.n]), G: K.G.map(g => [[...g.T], g.q]), w: K.weak.map(w => w.t), miss } };
 }

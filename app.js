@@ -3,7 +3,7 @@ import { probe, thumbs, findParts, convert, cropVideo, WAYS, FORMATS, PHOTO, con
 import { scan, rank, sure, SAME, MAYBE, peopleAt, differ, chatPeople } from './faces.js';
 import { findNames, sameName, norm, look } from './names.js';
 
-export const VERSION = 25;
+export const VERSION = 26;
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const view = $('#view'), sheet = $('#sheet');
 const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -542,19 +542,19 @@ function chatView() {
 const chatSegs = S => S.L.flatMap(x => x.on ? x.segs.filter(s => s.on).map(s => ({ ...s, p: person(x.p) ? x.p : null })) : []);
 function chatList() {
   const e = $('#chat'), S = chats.get(route?.id); if (!e || !S) return; const n = chatSegs(S).length;
-  e.innerHTML = S.busy ? '<p class="soft">Szukam osób na nagraniu. Przy długim filmie to potrwa. Możesz stąd wyjść, wyniki poczekają, ale zostaw apkę otwartą.</p>' : `${S.L.length ? `<h2>Kogo wyciąć?</h2><p class="soft">Osoby widoczne dłużej niż ${CHAT} sekund. Dotknij tej, którą chcesz mieć w osobnych nagraniach.</p>
+  e.innerHTML = S.busy ? '<p class="soft">Szukam osób na nagraniu. Przy długim filmie to potrwa. Możesz stąd wyjść, wyniki poczekają, ale zostaw apkę otwartą.</p>' : `${S.L.length ? `<h2>Kogo wyciąć?</h2><p class="soft">${S.all ? 'Także osoby widoczne krócej.' : `Osoby widoczne dłużej niż ${CHAT} sekund.`} Dotknij tej, którą chcesz mieć w osobnych nagraniach.</p>
   ${S.L.map((x, i) => `<button class="prow" data-act="chat-who" data-i="${i}" aria-pressed="${!!x.on}" style="--c:${person(x.p)?.color || '#6d7196'}"><span class="av"><img src="${x.pic}" alt=""></span><span class="nm"><b>${h(person(x.p)?.name || 'Nieznana osoba ' + (i + 1))}</b><small>${person(x.p)?.me ? 'To ja, ' : ''}${pl(x.segs.length, 'fragment', 'fragmenty', 'fragmentów')}, ${long(sum(x.segs, s => s.e - s.s))}</small></span></button>${x.on ? `<ol class="segs chat">${x.segs.map((s, j) => `<li class="${s.on ? '' : 'off'}" style="--c:${COLORS[i % COLORS.length]}"><button class="go" data-act="jump" data-t="${s.s}">${ico('play')}<b>${clock(s.s)}–${clock(s.e)}</b><span>${long(s.e - s.s)}</span></button><button class="txt" data-act="chat-seg" data-i="${i}" data-j="${j}" aria-pressed="${s.on}">${s.on ? 'Pomiń' : 'Weź'}</button></li>`).join('')}</ol>` : ''}`).join('')}
   <label class="check"><input type="checkbox" id="c-exact"${S.exact ? ' checked' : ''}><span>Tnij co do klatki<small>Trwa dłużej, ale na początku nie zostanie kawałek z kimś innym.</small></span></label>
   <label class="check"><input type="checkbox" id="c-drop"${S.drop ? ' checked' : ''}><span>Po zapisaniu usuń długie nagranie</span></label>` : S.done ? `<p class="soft">Nikogo nie widać tu dłużej niż ${CHAT} sekund.</p>` : ''}
-  ${S.short ? `<p class="soft">Pominięte, bo widoczne krócej: ${S.short}.</p>` : ''}<button class="btn" data-act="chat-find">Szukaj jeszcze raz</button>${S.L.length ? `<div class="selbar"><button class="btn main" data-act="chat-save"${n ? '' : ' disabled'}>${n ? `Wytnij ${pl(n, 'fragment', 'fragmenty', 'fragmentów')}` : 'Wybierz osobę'}</button></div>` : ''}`;
+  ${S.short?.length ? `<button class="btn${S.L.length ? '' : ' main'}" data-act="chat-short">Pokaż widocznych krócej (${S.short.length})</button>` : ''}<button class="btn" data-act="chat-find">Szukaj jeszcze raz</button>${S.L.length ? `<div class="selbar"><button class="btn main" data-act="chat-save"${n ? '' : ' disabled'}>${n ? `Wytnij ${pl(n, 'fragment', 'fragmenty', 'fragmentów')}` : 'Wybierz osobę'}</button></div>` : ''}`;
 }
 async function chatFind(r) {
   const S = { L: [], busy: true, exact: true, drop: false }; if (chats.get(r.id)?.busy) return; chats.set(r.id, S); if (route?.v === 'chat' && route.id === r.id) cut = S; chatList();
   const R = await job('Szukam osób z czatu: ' + r.name, async (p, sig) => chatPeople(await readFile(r), r.dur, CHAT, d => sure(rank({ d }, db.people))?.p.id, p, sig), { again: false });
   S.busy = false; if (chats.get(r.id) !== S) return;
-  if (R) { S.done = true; S.short = R.short; S.L = R.L.map(({ canvas, ...x }) => ({ ...x, pic: canvas.toDataURL('image/jpeg', .85) })); const one = S.L.find(x => !person(x.p)?.me); if (one) one.on = true; }
+  if (R) { S.done = true; const ready = L => L.map(({ canvas, ...x }) => ({ ...x, pic: canvas.toDataURL('image/jpeg', .85) })); S.short = ready(R.short); S.L = ready(R.L); const one = S.L.find(x => !person(x.p)?.me); if (one) one.on = true; }
   chatList(); if (!R || !rec(r.id)) return; if (route?.v === 'chat' && route.id === r.id) return $('#chat').scrollIntoView();
-  const text = S.L.length ? `Znalezione osoby: ${S.L.length}.` : `Nikogo nie widać dłużej niż ${CHAT} sekund.`; if (!S.L.length || sheet.open || !lock.hidden || ['cut', 'crop', 'shots', 'chat'].includes(route?.v)) return toast(text + (S.L.length ? ' Wybór czeka w nagraniu, pod przyciskiem Przytnij z czatu.' : ''));
+  const text = S.L.length ? `Znalezione osoby: ${S.L.length}.` : `Nikogo nie widać dłużej niż ${CHAT} sekund.${S.short?.length ? ` Krócej: ${S.short.length}, do pokazania pod przyciskiem Przytnij z czatu.` : ''}`; if (!S.L.length || sheet.open || !lock.hidden || ['cut', 'crop', 'shots', 'chat'].includes(route?.v)) return toast(text + (S.L.length ? ' Wybór czeka w nagraniu, pod przyciskiem Przytnij z czatu.' : ''));
   openSheet('Szukanie skończone', `<p>${text} ${h(r.name)}</p><button class="btn main" data-act="chat-open" data-id="${r.id}">Wybierz, kogo wyciąć</button><button class="btn" data-act="close">Później</button>`);
 }
 /* ---------- przycinanie kadru ---------- */
@@ -888,6 +888,7 @@ const A = {
   'shot-whole': d => { const x = stills.get(route.id).L[d.i]; x.whole = !x.whole; shotsList(); A['shot-see'](d); },
   'shot-here': async () => { const r = rec(route.id), t = at(); media?.pause(); const x = await photoAt(await readFile(r), t).catch(e => { console.error(e); }); if (!x) return toast('Nie udało się odczytać tej klatki.'); const S = stills.get(r.id) || { L: [] }; stills.set(r.id, S); S.L = [...S.L.filter(y => y.t !== t), { ...ready(x), own: true }].sort((a, b) => a.t - b.t); shotsList(); toast('Dodano klatkę.'); },
   chat: () => { const id = route.id; if (!chats.has(id)) chatFind(rec(id)); go({ v: 'chat', id }); }, 'chat-open': d => { closeSheet(); if (rec(d.id)) go({ v: 'chat', id: d.id }); }, 'chat-find': () => chatFind(rec(route.id)),
+  'chat-short': () => { const S = chats.get(route.id); S.L = [...S.L, ...S.short]; S.short = []; S.all = true; chatList(); },
   'chat-who': d => { const x = chats.get(route.id).L[d.i]; x.on = !x.on; chatList(); }, 'chat-seg': d => { const s = chats.get(route.id).L[d.i].segs[d.j]; s.on = !s.on; chatList(); },
   'chat-save': () => { const S = chats.get(route.id); cut = { segs: chatSegs(S), exact: S.exact, drop: S.drop }; doCut(); },
   crop: () => { const r = rec(route.id), W = r.w, H = r.h; frame = { W, H, x: W * .1, y: H * .1, w: W * .8, h: H * .8, ratio: 0, rep: false, t: at() }; go({ v: 'crop', id: r.id }); }, 'do-crop': doCrop,
