@@ -102,7 +102,13 @@ export async function scan(file, dur, onProgress, signal, photo) {
   return top.map(g => ({ d: g.f.map(x => x.d), n: g.n, canvas: g.canvas, apart: [...g.apart].map(x => top.indexOf(x)).filter(x => x >= 0) }));
 }
 // Kandydaci do grupy twarzy, od najbardziej podobnej osoby
-export const rank = (face, people) => people.filter(p => p.faces?.length).map(p => ({ p, m: gap(face.d, p.faces) })).sort((a, b) => a.m - b.m);
+// Wyniki pamiętamy, dopóki wzorce osoby się nie zmienią: przy tysiącach plików to różnica między chwilą a zawieszeniem
+const memo = new WeakMap();
+function near(face, p) {
+  let M = memo.get(face); if (!M) memo.set(face, M = new Map()); const c = M.get(p.id); if (c && c.of === p.faces) return c.m;
+  const m = gap(face.d, p.faces); M.set(p.id, { of: p.faces, m }); return m;
+}
+export const rank = (face, people) => people.filter(p => p.faces?.length).map(p => ({ p, m: near(face, p) })).sort((a, b) => a.m - b.m);
 // Osoba pewna: wyraźnie podobna i wyraźnie bliższa niż następna w kolejności
 export const sure = R => R[0] && R[0].m < SAME && !(R[1] && R[1].m - R[0].m < .05) ? R[0] : null;
 
