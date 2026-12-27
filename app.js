@@ -2,7 +2,7 @@ import { get, set, del, picUrl, putPic, delPic, copyFile, removeFile, listFiles,
 import { probe, thumbs, findParts, convert, FORMATS, PHOTO, convertPhoto, drawn, jpeg } from './media.js';
 import { scan, rank, sure, MAYBE, peopleAt, differ } from './faces.js';
 
-export const VERSION = 1;
+export const VERSION = 2;
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const view = $('#view'), sheet = $('#sheet');
 const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -285,7 +285,7 @@ async function doCut() {
 }
 
 /* ---------- okna ---------- */
-function openSheet(title, body, kind = '') { sheet.dataset.kind = kind; sheet.innerHTML = `<header><h2>${h(title)}</h2><button class="ib" data-act="close" aria-label="Zamknij">${ico('x')}</button></header><div class="body">${body}</div>`; if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0; hydrate(sheet); }
+function openSheet(title, body, kind = '') { sheet.dataset.kind = kind; delete sheet.dataset.from; sheet.innerHTML = `<header><h2>${h(title)}</h2><button class="ib" data-act="close" aria-label="Zamknij">${ico('x')}</button></header><div class="body">${body}</div>`; if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0; hydrate(sheet); }
 const closeSheet = () => sheet.open && sheet.close();
 let askOk = null;
 function confirmSheet(title, text, yes, f) { askOk = f; openSheet(title, `<p>${h(text)}</p><button class="btn red" data-act="yes">${h(yes)}</button><button class="btn" data-act="close">Anuluj</button>`); }
@@ -296,8 +296,19 @@ function whoSheet(r, f) {
 function picked(p) { const { r, f } = picking || {}; picking = null; closeSheet(); if (r) { if (f) learn(r, f, p); else { if (!r.people.includes(p.id)) r.people.push(p.id); r.no = r.no.filter(x => x !== p.id); save(); } } if (route?.v === 'rec') recParts(); else render(); }
 const actsSheet = () => openSheet('Czynności', `<form id="f-acts"><label>Dodaj, każdą w osobnej linii<textarea name="t" rows="5" required></textarea></label><button class="btn main">Dodaj do listy</button></form>${db.acts.length ? `<ul class="edit">${[...db.acts].sort(byName).map(a => `<li><input data-rename="${a.id}" value="${h(a.name)}" aria-label="Nazwa czynności"><button class="ib" data-act="del-act" data-id="${a.id}" aria-label="Usuń ${h(a.name)}">${ico('bin')}</button></li>`).join('')}</ul>` : ''}`);
 function hiddenSheet() {
-  openSheet('Z albumu Ukryte', `<p>iPhone nie pokazuje albumu Ukryte innym apkom, więc nagrania trzeba przenieść przez Pliki.</p><ol class="steps"><li>Zdjęcia, potem album <b>Ukryte</b>. Odblokuj go Face ID.</li><li><b>Wybierz</b> i zaznacz nagrania i zdjęcia.</li><li><b>Udostępnij</b>, potem <b>Zachowaj w Plikach</b>. Wskaż miejsce <b>Na moim iPhonie</b>, żeby nie trafiły do iCloud.</li><li>Wróć tutaj, dotknij przycisku niżej i wybierz <b>Pliki</b>.</li><li>Po wgraniu skasuj te kopie z Plików, także z folderu Ostatnio usunięte.</li></ol><p>W apce pliki leżą w jej prywatnej pamięci. Nie widać ich w galerii, w Plikach ani w wyszukiwaniu telefonu.</p><p class="soft">Oryginały w albumie Ukryte zostają nietknięte. Jeśli mają tam zostać na stałe, w nagraniu użyj „Usuń plik, zostaw wpis”. Zachowasz osobę, czynności i statystyki bez zajmowania miejsca drugi raz.</p><button class="btn main" data-act="pick">Wybierz pliki</button>`);
+  openSheet('Z albumu Ukryte', `<ol class="steps"><li>Otwórz Zdjęcia, album <b>Ukryte</b>, i odblokuj go Face ID.</li><li>Dotknij <b>Wybierz</b> i zaznacz filmy oraz zdjęcia.</li><li>Dotknij <b>Udostępnij</b>, potem <b>Kopiuj</b>.</li><li>Wróć tutaj i wklej.</li></ol><button class="btn main" data-act="paste">Wklej z Ukrytych</button><div id="paste" contenteditable="true" role="textbox" aria-label="Miejsce do wklejenia"></div><p class="soft">Nic się nie dzieje? Przytrzymaj palec w ramce wyżej i wybierz Wklej. Nic nie trafia do Plików ani do zwykłej galerii, a oryginały zostają w Ukrytych.</p><details><summary>Nie da się wkleić</summary><p>Wklejaj po kilka sztuk. Możesz też przytrzymać zaznaczone pliki w Zdjęciach, przeciągnąć je drugą ręką do Szpuli i upuścić.</p><p>Ostatnia możliwość: w Ukrytych wybierz <b>Udostępnij</b>, <b>Zachowaj w Plikach</b>, <b>Na moim iPhonie</b>. Dodaj je stamtąd i skasuj tę kopię, także z Ostatnio usuniętych.</p><button class="btn" data-act="pick">Wybierz z Plików</button></details>`);
+  sheet.dataset.from = 'hidden';
 }
+// Wklejone i upuszczone pliki idą tą samą drogą co wybrane z galerii
+function receive(data) {
+  const L = [...data?.files || []]; if (!L.length) for (const i of data?.items || []) { const f = i.kind === 'file' && i.getAsFile(); if (f) L.push(f); }
+  const ok = L.filter(f => f.size && (/^(video|image|audio)\//.test(f.type) || TYPES[f.name.split('.').pop().toLowerCase()]));
+  if (!ok.length) return toast('W schowku nie ma filmów ani zdjęć. W Ukrytych zaznacz je i wybierz Udostępnij, potem Kopiuj.');
+  const to = addTo || (route?.v === 'person' ? route.id : null); addTo = null; closeSheet(); importFiles(ok, to);
+}
+document.addEventListener('paste', e => { if (!lock.hidden) return; const inPaste = e.target.closest?.('#paste'); if (!inPaste && !e.clipboardData?.files.length) return; e.preventDefault(); receive(e.clipboardData); });
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop', e => { e.preventDefault(); if (lock.hidden && e.dataTransfer?.files.length) receive(e.dataTransfer); });
 const addSheet = to => { addTo = to || null; openSheet(to ? 'Pliki: ' + person(to).name : 'Dodaj pliki', `<button class="btn main" data-act="pick">Z galerii lub Plików</button><button class="btn" data-act="hidden">Z albumu Ukryte</button><p class="soft">${to ? 'Wszystkie wybrane pliki trafią do tej osoby.' : 'Osobę apka rozpozna po twarzy albo po imieniu w nazwie pliku.'} Pliki są kopiowane do prywatnej pamięci apki i nie pojawiają się w galerii. Oryginał z galerii ukryj lub usuń.</p>`); };
 function formatSheet() {
   const r = rec(route.id), f = r.kind === 'video' ? 'mp4' : 'm4a', rep = '<label class="check"><input type="checkbox" name="rep"><span>Zastąp obecny plik<small>Bez tego powstanie drugi wpis z tym samym opisem.</small></span></label><button class="btn main">Zmień format</button>';
@@ -375,7 +386,7 @@ document.addEventListener('visibilitychange', () => {
   document.body.classList.toggle('cover', document.hidden);
   if (document.hidden) { hidden = Date.now(); if (db.lock) media?.pause(); return; }
   // Wybór plików i udostępnianie też chowają apkę; wtedy dajemy pięć minut zamiast pytać od razu
-  if (db.lock && lock.hidden && Date.now() - hidden > (hidden - leaving < 3000 ? 3e5 : 3000)) pinPad('open');
+  if (db.lock && lock.hidden && Date.now() - hidden > (hidden - leaving < 3000 || sheet.open && sheet.dataset.from === 'hidden' ? 3e5 : 3000)) pinPad('open');
   if (busy) navigator.wakeLock?.request('screen').then(w => { wake = w; }).catch(() => {});
   swReg?.update().catch(() => {});
 });
@@ -386,7 +397,7 @@ const at = () => media?.currentTime || 0;
 const A = {
   tab: d => { trail = []; route = null; tab = d.v; more = 60; render(); scrollTo(0, 0); }, back, close: closeSheet, yes: () => { closeSheet(); const f = askOk; askOk = null; f?.(); },
   stop: () => { const n = busy?.name; jobs.splice(0).forEach(j => j.ok(null)); busy?.stop.abort(); if (n) toast('Przerywam.'); },
-  add: d => addSheet(d.to || (route?.v === 'person' ? route.id : null)), hidden: hiddenSheet, pick: () => { leaving = Date.now(); $('#pick').click(); },
+  add: d => addSheet(d.to || (route?.v === 'person' ? route.id : null)), hidden: hiddenSheet, paste: () => { const p = $('#paste'); p.focus(); let ok = false; try { ok = document.execCommand('paste'); } catch { } if (!ok && $('#paste')) toast('Przytrzymaj palec w ramce i wybierz Wklej.'); }, pick: () => { leaving = Date.now(); $('#pick').click(); },
   settings, sort: () => { closeSheet(); go({ v: 'sort' }); }, person: d => { closeSheet(); more = 60; go({ v: 'person', id: d.id }); }, rec: d => go({ v: 'rec', id: d.id, ids: $$('.card', view).map(c => c.dataset.id) }), loose: () => { closeSheet(); trail = []; route = null; filt = { ...filt, q: '', a: [], p: '-', kind: '', fav: false }; tab = 'list'; render(); scrollTo(0, 0); },
   kind: d => { filt.kind = d.v; more = 60; render(); }, step: d => { const i = route.ids.indexOf(route.id) + +d.v; if (route.ids[i]) { route = { ...route, id: route.ids[i] }; render(); } },
   act: d => { trail = []; route = null; filt = { q: '', p: '', a: [d.id], kind: '', fav: false }; tab = 'list'; render(); scrollTo(0, 0); }, stat: d => { statBy = d.v; const y = scrollY; render(); scrollTo(0, y); },

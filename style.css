@@ -78,3 +78,4 @@ fieldset { border: 0; padding: 0; margin: 12px 0 0 } legend { color: var(--soft)
 .kinds { margin-top: 12px }
 .photo { position: relative; display: grid; place-items: center } .photo img { display: block; max-width: 100%; max-height: 68dvh } .photo .ib { position: absolute; left: 8px; top: calc(50% - 24px); width: 48px; height: 48px; background: #0c0d1acc; border-radius: 50% } .photo .nx { left: auto; right: 8px; transform: scaleX(-1) }
 dialog .tape { grid-template-columns: minmax(0, 1fr) auto } dialog .tape .tim { min-width: 44px } dialog p { margin: 14px 0 }
+#paste { min-height: 56px; max-height: 56px; overflow: hidden; margin-top: 10px; padding: 12px; font-size: 16px; border: 2px dashed #6d7196; border-radius: 5px; -webkit-user-select: text; user-select: text }
