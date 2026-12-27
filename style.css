@@ -113,7 +113,6 @@ dialog .prow { margin-top: 8px }
 #chat { scroll-margin-top: calc(env(safe-area-inset-top) + 56px) }
 .tasks details { margin: 0 } .tasks summary { padding-top: 6px; min-height: 36px; font-size: 14px } .tasks pre { margin: 0 0 8px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text }
 .prof .chips { margin: 8px 0 0 } .prof .chips button { overflow-wrap: anywhere } .prof .two .btn { padding-inline: 6px }
-.sgrp { display: flex; align-items: baseline; justify-content: space-between; gap: 12px } .sgrp h2 { min-width: 0; overflow-wrap: anywhere }
 .selbar.in { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 6px } .selbar.in b { grid-column: 1/-1; font-size: 15px } .selbar.in .btn { padding-inline: 4px; font-size: 16px } .selbar.in .red { width: 48px }
 .av > .i { width: 30px; height: 30px; margin: auto; color: var(--dark) }
 .selbar.in .btn:not(.main, .red) { background: #0c0d1a }
