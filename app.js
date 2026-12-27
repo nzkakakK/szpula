@@ -2,7 +2,7 @@ import { get, set, del, picUrl, putPic, delPic, copyFile, removeFile, listFiles,
 import { probe, thumbs, findParts, convert, FORMATS, PHOTO, convertPhoto, drawn, jpeg } from './media.js';
 import { scan, rank, sure, MAYBE, peopleAt, differ } from './faces.js';
 
-export const VERSION = 6;
+export const VERSION = 7;
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const view = $('#view'), sheet = $('#sheet');
 const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -114,14 +114,17 @@ async function register(file, stored, info, ext, id, o) {
   if (r.kind !== 'audio' && db.set.faces && !o.nofaces && !r.faces.length && !r.seen) waits.set(r.id, faceJob(r).then(() => waits.delete(r.id)));
   return r;
 }
-// Rozpoznawanie przerwane zamknięciem apki rusza dalej samo
+// Pliki bez osoby, których rozpoznawanie przerwano. Rusza tylko na życzenie, nigdy samo przy starcie
+const undone = () => db.set.faces ? db.recs.filter(r => loose(r) && !r.free && !r.seen && !r.gone && r.kind !== 'audio' && !r.faces.length && !waits.has(r.id)) : [];
 function resume() {
-  if (!db.set.faces) return; const L = db.recs.filter(r => !r.seen && !r.gone && r.kind !== 'audio' && !r.faces.length && !waits.has(r.id)); if (!L.length) return;
-  toast(`Dokańczam rozpoznawanie: ${many(L)}.`); for (const r of L) waits.set(r.id, faceJob(r).then(() => waits.delete(r.id))); Promise.all(L.map(r => waits.get(r.id))).then(() => { soft(); if (L.length > 1) report(L); });
+  const L = undone(); if (!L.length) return;
+  for (const r of L) waits.set(r.id, faceJob(r).then(() => waits.delete(r.id))); Promise.all(L.map(r => waits.get(r.id))).then(() => { soft(); if (L.length > 1) report(L); });
 }
 function faceJob(r, loud) {
   return job('Szukam twarzy: ' + r.name, async (p, sig) => {
-    const G = await scan(await readFile(r), r.dur, p, sig, r.kind === 'photo'); if (!rec(r.id)) return; r.seen = true;
+    let G; try { G = await scan(await readFile(r), r.dur, p, sig, r.kind === 'photo'); }
+    // Plik, którego nie da się przeanalizować, oznaczamy jako sprawdzony, żeby nie wracał bez końca
+    catch (e) { if (e.name !== 'AbortError' && navigator.onLine && rec(r.id)) { r.seen = true; settle(); soft(); } throw e; } if (!rec(r.id)) return; r.seen = true;
     if (!G.length && loose(r) && r.hint) r.people = [...new Set([...r.people, ...r.hint.filter(person)])];
     for (const f of r.faces) await delPic(f.pic);
     r.faces = []; r.auto = [];
@@ -196,8 +199,8 @@ function mergeSel(to) { const L = [...sel].map(person).filter(p => p && p !== to
 function shelf() {
   top('Osoby', `${db.people.length > 1 ? selBtn() : ''}<button class="ib" data-act="new-person" aria-label="Dodaj osobę">${ico('plus')}</button><button class="ib" data-act="settings" aria-label="Ustawienia">${ico('gear')}</button>`);
   if (!db.recs.length && !db.people.length) { view.innerHTML = `<div class="empty"><div class="tape big" style="--c:#ff6a4d"><span class="lab"><b>Pierwsza taśma</b></span><span class="win">${REEL}${REEL}</span></div><h2>Nie ma tu jeszcze nikogo</h2><p>Dodaj filmy, zdjęcia lub nagrania dźwięku. Apka znajdzie twarze i ułoży pliki według osób. Wszystko zostaje w tym telefonie.</p><button class="btn main" data-act="add">Dodaj pliki</button></div>`; return; }
-  const O = others().map(p => ({ p, L: recsOf(p.id) })).sort((a, b) => !!a.p.tmp - !!b.p.tmp || b.L.length - a.L.length || byName(a.p, b.p)), mine = db.people.filter(p => p.me), none = db.recs.filter(r => loose(r) && !r.people.some(person)), ask = db.recs.flatMap(unknown).length;
-  view.innerHTML = (ask ? `<button class="ask" data-act="sort">${ico('face')}<span><b>Potwierdź osoby</b>Niepewne twarze: ${ask}</span></button>` : '') + O.map(o => row(o.p, o.L)).join('') + mine.map(p => row(p, recsOf(p.id))).join('') + (none.length ? row(null, none) : '') + (db.lock ? '' : '<button class="btn" data-act="pin-new">Zabezpiecz apkę PIN-em</button>') + mergeBar();
+  const O = others().map(p => ({ p, L: recsOf(p.id) })).sort((a, b) => !!a.p.tmp - !!b.p.tmp || b.L.length - a.L.length || byName(a.p, b.p)), mine = db.people.filter(p => p.me), none = db.recs.filter(r => loose(r) && !r.people.some(person)), ask = db.recs.flatMap(unknown).length, left = undone();
+  view.innerHTML = (ask ? `<button class="ask" data-act="sort">${ico('face')}<span><b>Potwierdź osoby</b>Niepewne twarze: ${ask}</span></button>` : '') + (left.length ? `<div class="left"><b>Przerwane rozpoznawanie: ${many(left)}</b><div class="two"><button class="btn main" data-act="resume">Dokończ</button><button class="btn" data-act="resume-no">Pomiń</button></div></div>` : '') + O.map(o => row(o.p, o.L)).join('') + mine.map(p => row(p, recsOf(p.id))).join('') + (none.length ? row(null, none) : '') + (db.lock ? '' : '<button class="btn" data-act="pin-new">Zabezpiecz apkę PIN-em</button>') + mergeBar();
 }
 const SORTS = { date: ['Najnowsze', (a, b) => b.date - a.date], old: ['Najstarsze', (a, b) => a.date - b.date], long: ['Najdłuższe', (a, b) => b.dur - a.dur], short: ['Najkrótsze', (a, b) => a.dur - b.dur], big: ['Największe pliki', (a, b) => b.size - a.size], added: ['Ostatnio dodane', (a, b) => b.added - a.added], name: ['Nazwa', (a, b) => a.name.localeCompare(b.name, 'pl', { numeric: true })] };
 const marked = (r, a) => sum(r.marks.filter(m => m.a === a), m => (m.e ?? m.s) - m.s);
@@ -472,6 +475,7 @@ const A = {
   fav: (d, e) => { const r = rec(route.id); r.fav = !r.fav; save(); e.classList.toggle('on', r.fav); e.setAttribute('aria-pressed', r.fav); }, who: () => whoSheet(rec(route.id)),
   'off-person': d => { const r = rec(route.id); r.people = r.people.filter(x => x !== d.id); r.auto = (r.auto || []).filter(x => x !== d.id); r.no.push(d.id); for (const f of r.faces) if (f.p === d.id) f.p = null; save(); recParts(); },
   'name-face': d => { const r = rec(d.id); whoSheet(r, r.faces.find(f => f.pic === d.f)); }, 'skip-face': d => { rec(d.id).faces.find(f => f.pic === d.f).p = '-'; save(); render(); }, 'pick-person': d => picked(person(d.id)),
+  resume: () => { resume(); render(); }, 'resume-no': () => { for (const r of undone()) r.seen = true; settle(); render(); },
   'face-yes': d => { const r = rec(d.id); learn(r, r.faces.find(f => f.pic === d.f), person(d.p)); render(); }, 'face-no': d => { const f = rec(d.id).faces.find(f => f.pic === d.f); f.not = [...f.not || [], d.p]; settle(); render(); },
   'new-person': () => { picking = null; openSheet('Nowa osoba', '<form id="f-person"><label>Imię lub pseudonim<input name="n" autocomplete="off" required maxlength="40"></label><button class="btn main">Zapisz</button></form>'); },
   'edit-person': () => { const p = person(route.id); openSheet(p.name, `<form id="f-edit"><label>Imię lub pseudonim<input name="n" value="${h(p.name)}" required maxlength="40"></label><label>Inne nazwy w plikach, po przecinku<input name="alias" value="${h((p.alias || []).join(', '))}" autocomplete="off"></label><fieldset><legend>Kolor</legend><div class="cols">${COLORS.map(c => `<label style="--c:${c}"><input type="radio" name="c" value="${c}"${c === p.color ? ' checked' : ''} aria-label="${c}"></label>`).join('')}</div></fieldset><label class="check"><input type="checkbox" name="me"${p.me ? ' checked' : ''}><span>To ja<small>Będę na końcu listy, bez udziału w statystykach.</small></span></label><button class="btn main">Zapisz</button></form>${p.faces?.length ? '<button class="btn" data-act="forget">Zapomnij twarz</button>' : ''}<button class="btn red" data-act="del-person">Usuń osobę</button><button class="btn red" data-act="del-person-all">Usuń osobę i jej nagrania</button>`); },
@@ -545,5 +549,4 @@ try {
   render();
   // Sprzątanie po przerwanym wgrywaniu lub cięciu
   const keep = new Set(db.recs.map(r => r.file)); for (const f of await listFiles().catch(() => [])) if (!keep.has(f) && !busy && !jobs.length) await removeFile(f).catch(() => {});
-  resume();
 } catch (e) { console.error(e); view.innerHTML = '<div class="empty"><h2>Nie mogę otworzyć danych</h2><p>Zamknij apkę całkiem i otwórz ponownie. Tryb prywatny Safari nie wystarczy.</p></div>'; }
