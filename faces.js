@@ -132,7 +132,7 @@ export async function chatPeople(file, dur, min, known, onProgress, signal) {
   // Odwrócona głowa gubi twarz na chwilę, więc dwie puste próbki z rzędu nie przerywają fragmentu
   const L = G.filter(g => g.q > .25).map(g => { const R = []; for (const t of [...g.t].sort((x, y) => x - y)) if (R.length && t - R.at(-1).e < step * 3 + .1) { R.at(-1).e = t; R.at(-1).n++; } else R.push({ s: t, e: t, n: 1 }); return { g, R: R.filter(r => r.n > 1 && r.e - r.s + 2 * step > min) }; });
   const all = L.reduce((a, x) => a + x.R.length, 0); let done = 0;
-  const seen = async (g, t) => { for await (const fr of frames(file, [t], 960, signal)) return (await faces(f, fr.canvas, false, st)).some(x => Math.min(...g.f.map(e => dist(e.d, x.d))) < SAME + .05); return false; };
+  const seen = async (g, t) => { await new Promise(r => setTimeout(r)); for await (const fr of frames(file, [t], 960, signal)) return (await faces(f, fr.canvas, false, st)).some(x => Math.min(...g.f.map(e => dist(e.d, x.d))) < SAME + .05); return false; };
   // Dokładna chwila pojawienia się i zniknięcia, z dokładnością do ćwierci sekundy
   const edge = async (g, out, here) => { for (let k = 0; k < 4; k++) { const m = (out + here) / 2; if (await seen(g, m)) here = m; else out = m; } return here; };
   for (const { g, R } of L) for (const r of R) { r.s = await edge(g, Math.max(0, r.s - step), r.s); r.e = await edge(g, Math.min(dur, r.e + step), r.e); if (r.s < .3) r.s = 0; if (dur - r.e < .3) r.e = dur; onProgress?.(.85 + .15 * ++done / all); }

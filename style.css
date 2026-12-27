@@ -110,3 +110,4 @@ dialog .prow { margin-top: 8px }
 .frame [data-k*=n] { top: 0 } .frame [data-k*=s] { top: 100% } .frame [data-k*=w] { left: 0 } .frame [data-k*=e] { left: 100% } .frame [data-k=n], .frame [data-k=s] { left: 50%; cursor: ns-resize } .frame [data-k=e], .frame [data-k=w] { top: 50%; cursor: ew-resize } .frame [data-k=nw], .frame [data-k=se] { cursor: nwse-resize } .frame [data-k=ne], .frame [data-k=sw] { cursor: nesw-resize }
 .frame [data-k=n]::after, .frame [data-k=s]::after { inset: 18px 10px; border-radius: 4px } .frame [data-k=e]::after, .frame [data-k=w]::after { inset: 10px 18px; border-radius: 4px } .locked :is([data-k=n], [data-k=e], [data-k=s], [data-k=w]) { display: none }
 .prow[aria-pressed] + .segs.chat { margin: -4px 0 14px }
+#chat { scroll-margin-top: calc(env(safe-area-inset-top) + 56px) }

@@ -1,8 +1,8 @@
 import { get, set, del, picUrl, putPic, delPic, copyFile, removeFile, listFiles, readFile, print, TYPES } from './store.js';
-import { probe, thumbs, findParts, convert, cropVideo, FORMATS, PHOTO, convertPhoto, drawn, jpeg, findPhotos, photoAt, photosFrom } from './media.js';
+import { probe, thumbs, findParts, convert, cropVideo, WAYS, FORMATS, PHOTO, convertPhoto, drawn, jpeg, findPhotos, photoAt, photosFrom } from './media.js';
 import { scan, rank, sure, MAYBE, peopleAt, differ, chatPeople } from './faces.js';
 
-export const VERSION = 14;
+export const VERSION = 15;
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const view = $('#view'), sheet = $('#sheet');
 const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -118,7 +118,7 @@ const move0 = o => o.hint || o.nofaces; // części i konwersje nie są osobnym 
 async function register(file, stored, info, ext, id, o) {
   const r = o.twin || { id, name: o.name, date: o.date || info.date || file.lastModified || Date.now(), added: Date.now(), people: [], acts: [], marks: [], faces: [], no: [], fav: false, note: '' };
   if (o.hint?.length) r.hint = [...o.hint];
-  Object.assign(r, { file: stored, ext, size: file.size, dur: info.dur || 0, kind: info.kind, w: info.w, h: info.h, vc: info.vc, ac: info.ac, key: o.key || await print(file), gone: false });
+  Object.assign(r, { hid: !!o.hid, file: stored, ext, size: file.size, dur: info.dur || 0, kind: info.kind, w: info.w, h: info.h, vc: info.vc, ac: info.ac, key: o.key || await print(file), gone: false });
   if (!move0(o)) r.shot = info.date || null;
   if (!o.twin) {
     r.people = [...(o.people || [])]; r.acts = [...(o.acts || [])]; r.marks = o.marks || [];
@@ -369,8 +369,10 @@ async function chatFind(r) {
   const S = { L: [], busy: true, exact: true, drop: false }; if (chats.get(r.id)?.busy) return; chats.set(r.id, S); if (route?.v === 'chat' && route.id === r.id) cut = S; chatList();
   const R = await job('Szukam osób z czatu: ' + r.name, async (p, sig) => chatPeople(await readFile(r), r.dur, CHAT, d => sure(rank({ d }, db.people))?.p.id, p, sig), { again: false });
   S.busy = false; if (chats.get(r.id) !== S) return;
-  if (R) { S.done = true; S.short = R.short; S.L = R.L.map(({ canvas, ...x }) => ({ ...x, pic: canvas.toDataURL('image/jpeg', .85) })); if (S.L.length === 1) S.L[0].on = true; toast(S.L.length ? `Znalezione osoby: ${S.L.length}. Wybierz, kogo wyciąć.` : `Nikogo nie widać dłużej niż ${CHAT} sekund.`); }
-  chatList();
+  if (R) { S.done = true; S.short = R.short; S.L = R.L.map(({ canvas, ...x }) => ({ ...x, pic: canvas.toDataURL('image/jpeg', .85) })); const one = S.L.find(x => !person(x.p)?.me); if (one) one.on = true; }
+  chatList(); if (!R || !rec(r.id)) return; if (route?.v === 'chat' && route.id === r.id) return $('#chat').scrollIntoView();
+  const text = S.L.length ? `Znalezione osoby: ${S.L.length}.` : `Nikogo nie widać dłużej niż ${CHAT} sekund.`; if (!S.L.length || sheet.open || !lock.hidden || ['cut', 'crop', 'shots', 'chat'].includes(route?.v)) return toast(text + (S.L.length ? ' Wybór czeka w nagraniu, pod przyciskiem Przytnij z czatu.' : ''));
+  openSheet('Szukanie skończone', `<p>${text} ${h(r.name)}</p><button class="btn main" data-act="chat-open" data-id="${r.id}">Wybierz, kogo wyciąć</button><button class="btn" data-act="close">Później</button>`);
 }
 /* ---------- przycinanie kadru ---------- */
 // Ramka w pikselach nagrania: x, y, w, h. W i H to cały kadr, ratio to zablokowane proporcje
@@ -382,7 +384,8 @@ function cropView() {
   view.innerHTML = `<div id="play" class="cropping"></div><div id="strip"><div class="strip" data-act="seek"><i style="left:0;width:100%;--c:var(--box2)"></i><u></u></div></div><button class="btn" data-act="crop-play">${ico('play')}<span>Odtwórz</span></button>
   <h2>Proporcje</h2><div class="chips" id="ratios">${RATIOS.map(([k, n]) => `<button data-act="crop-ratio" data-v="${k}" aria-pressed="${frame.ratio === +k}" style="--c:#f4f1ea">${n}</button>`).join('')}</div>
   <p class="soft" id="crop-size"></p>
-  <label class="check"><input type="checkbox" id="k-rep"${frame.rep ? ' checked' : ''}><span>Zastąp obecny plik<small>Tego, co jest poza ramką, nie da się potem odzyskać. Bez tego powstanie drugi wpis, a całe nagranie zostanie.</small></span></label>
+  <label class="check"><input type="checkbox" id="k-rep"${frame.rep ? ' checked' : ''}><span>Zastąp obecny plik<small>W apce nie da się tego cofnąć. Bez tego powstanie drugi wpis, a całe nagranie zostanie.</small></span></label>
+  <label class="check"><input type="checkbox" id="k-hard"${frame.hard ? ' checked' : ''}><span>Usuń na stałe obraz spoza ramki<small>Trwa dłużej. Zaznacz, jeśli chcesz komuś wysłać film. Bez tego reszta obrazu może zostać ukryta w pliku i pokazać się w innym odtwarzaczu.</small></span></label>
   <div class="selbar"><button class="btn main" data-act="do-crop">${ico('crop')}Przytnij cały film</button></div>`;
   player(r, $('#play')); const v = media; if (!v) return;
   const s = document.createElement('div'), t = frame.t; s.id = 'crop'; s.style.setProperty('--ar', frame.W / frame.H);
@@ -421,8 +424,9 @@ document.addEventListener('keydown', e => {
   const n = e.shiftKey ? 1 : Math.max(2, frame.W / 100); Object.assign(frame, cropMove(frame, g.dataset.k, d[0] * n, d[1] * n, cropMin($('#crop')))); cropDraw();
 });
 async function doCrop() {
-  const r = rec(route.id), f = frame, rep = f.rep, o = { crop: [f.x / f.W, f.y / f.H, f.w / f.W, f.h / f.H] }; back(); toast('Przycinam kadr. Nie zamykaj apki.');
-  const n = await job('Przycinam kadr: ' + r.name, async (p, sig) => {
+  const r = rec(route.id), f = frame, rep = f.rep, o = { hard: f.hard, crop: [f.x / f.W, f.y / f.H, f.w / f.W, f.h / f.H] }; back(); toast('Przycinam kadr. Nie zamykaj apki.');
+  const title = 'Przycinam kadr: ' + r.name, n = await job(title, async (p, sig) => {
+    o.onWay = w => { if (busy) busy.name = `${title} (${WAYS[w]})`; };
     if (!rep) return make(r, o, { name: r.name + ', kadr', date: r.date, people: r.people, acts: r.acts, marks: r.marks.map(m => ({ ...m, id: uid() })), nofaces: true }, p, sig);
     const old = r.file; await make(r, o, { twin: r, name: r.name, nofaces: true }, p, sig); forget(r.id); await removeFile(old).catch(console.warn); return r;
   }, { first: true });
@@ -473,7 +477,8 @@ async function shotsSave() {
 const okFmt = r => { const f = { m4v: 'mp4', aac: 'm4a', flac: 'm4a', ogg: 'm4a', opus: 'm4a', ts: 'mp4' }[r.ext] || r.ext; return FORMATS[f] ? f : r.kind === 'video' ? 'mp4' : 'm4a'; };
 async function make(r, o, extra, p, sig) {
   const fmt = o.fmt || okFmt(r), name = `${uid()}.${fmt}`, src = await readFile(r);
-  try { if (r.kind === 'photo') await copyFile(name, await convertPhoto(src, fmt, o.height)); else await (o.crop ? cropVideo : convert)(src, name, { ...o, fmt, date: r.date }, x => p(x * .95), sig); const f = await readFile({ file: name, ext: fmt, date: r.date }, (extra.name || r.name) + '.' + fmt); return await add(f, extra, p, sig, name); }
+  let hid = r.hid && !o.exact && !o.codec && !o.height; // plik ma w sobie ukryty obraz spoza ramki
+  try { if (r.kind === 'photo') await copyFile(name, await convertPhoto(src, fmt, o.height)); else { const w = await (o.crop ? cropVideo : convert)(src, name, { ...o, fmt, date: r.date }, x => p(x * .95), sig); if (o.crop) hid = w === 'header'; } const f = await readFile({ file: name, ext: fmt, date: r.date }, (extra.name || r.name) + '.' + fmt); return await add(f, { ...extra, hid }, p, sig, name); }
   catch (e) { await removeFile(name).catch(() => {}); throw e; }
 }
 async function doCut() {
@@ -526,6 +531,7 @@ function receive(data) {
   const to = addTo || (route?.v === 'person' ? route.id : null); addTo = null; closeSheet(); importFiles(ok, to);
 }
 document.addEventListener('paste', e => { if (!lock.hidden) return; const inPaste = e.target.closest?.('#paste'); if (!inPaste && !e.clipboardData?.files.length) return; e.preventDefault(); receive(e.clipboardData); });
+$('#toast').addEventListener('click', e => { try { e.currentTarget.hidePopover(); } catch { } });
 document.addEventListener('dragover', e => e.preventDefault());
 document.addEventListener('drop', e => { e.preventDefault(); if (lock.hidden && e.dataTransfer?.files.length) receive(e.dataTransfer); });
 function formatSheet() {
@@ -654,7 +660,7 @@ const A = {
     save(); recParts();
   },
   'del-mark': d => { const r = rec(route.id); r.marks = r.marks.filter(m => m.id !== d.id); save(); recParts(); },
-  share: () => openSheet('Udostępnić poza apkę?', '<p>Kopia wyjdzie ze Szpuli. „Zachowaj wideo” lub „Zachowaj obraz” wrzuci ją do zwykłej galerii, widocznej dla każdego, kto ma ten telefon.</p><button class="btn main" data-act="share-go">Udostępnij</button><button class="btn" data-act="close">Anuluj</button>'),
+  share: () => openSheet('Udostępnić poza apkę?', (rec(route.id).hid ? '<p class="warn"><b>W tym pliku jest ukryty obraz spoza ramki.</b> U odbiorcy może się pokazać. Żeby go usunąć, przytnij oryginał jeszcze raz z opcją „Usuń na stałe obraz spoza ramki”.</p>' : '') + '<p>Kopia wyjdzie ze Szpuli. „Zachowaj wideo” lub „Zachowaj obraz” wrzuci ją do zwykłej galerii, widocznej dla każdego, kto ma ten telefon.</p><button class="btn main" data-act="share-go">Udostępnij</button><button class="btn" data-act="close">Anuluj</button>'),
   'share-go': async () => { const r = rec(route.id); await share([await readFile(r, safe(r.name) + '.' + r.ext)]); closeSheet(); }, faces: () => { faceJob(rec(route.id), true); }, format: formatSheet,
   release: () => { const r = rec(route.id); confirmSheet('Usunąć plik?', 'Z apki zniknie plik, a zostaną miniatura, osoby, czynności i statystyki. Upewnij się, że masz oryginał.', 'Usuń plik', async () => { r.gone = true; await save(); await removeFile(r.file).catch(console.warn); render(); }); },
   'del-rec': () => { const r = rec(route.id); confirmSheet(r.kind === 'photo' ? 'Usunąć zdjęcie?' : 'Usunąć nagranie?', 'Zniknie z apki na zawsze. Oryginał w galerii zostaje.', 'Usuń', async () => { back(); await removeRec(r); render(); }); },
@@ -663,7 +669,7 @@ const A = {
   'shot-see': d => { const x = stills.get(route.id).L[d.i]; openSheet(`Zdjęcie ${+d.i + 1}`, `<img class="see" src="${shown(x)}" alt="">${x.box ? `<button class="btn" data-act="shot-whole" data-i="${d.i}">${x.whole ? 'Przytnij do zdjęcia' : 'Pokaż cały ekran'}</button>` : ''}<button class="btn main" data-act="close">Gotowe</button>`); },
   'shot-whole': d => { const x = stills.get(route.id).L[d.i]; x.whole = !x.whole; shotsList(); A['shot-see'](d); },
   'shot-here': async () => { const r = rec(route.id), t = at(); media?.pause(); const x = await photoAt(await readFile(r), t).catch(e => { console.error(e); }); if (!x) return toast('Nie udało się odczytać tej klatki.'); const S = stills.get(r.id) || { L: [] }; stills.set(r.id, S); S.L = [...S.L.filter(y => y.t !== t), { ...ready(x), own: true }].sort((a, b) => a.t - b.t); shotsList(); toast('Dodano klatkę.'); },
-  chat: () => { const id = route.id; if (!chats.has(id)) chatFind(rec(id)); go({ v: 'chat', id }); }, 'chat-find': () => chatFind(rec(route.id)),
+  chat: () => { const id = route.id; if (!chats.has(id)) chatFind(rec(id)); go({ v: 'chat', id }); }, 'chat-open': d => { closeSheet(); if (rec(d.id)) go({ v: 'chat', id: d.id }); }, 'chat-find': () => chatFind(rec(route.id)),
   'chat-who': d => { const x = chats.get(route.id).L[d.i]; x.on = !x.on; chatList(); }, 'chat-seg': d => { const s = chats.get(route.id).L[d.i].segs[d.j]; s.on = !s.on; chatList(); },
   'chat-save': () => { const S = chats.get(route.id); cut = { segs: chatSegs(S), exact: S.exact, drop: S.drop }; doCut(); },
   crop: () => { const r = rec(route.id), W = r.w, H = r.h; frame = { W, H, x: W * .1, y: H * .1, w: W * .8, h: H * .8, ratio: 0, rep: false, t: at() }; go({ v: 'crop', id: r.id }); }, 'do-crop': doCrop,
@@ -685,7 +691,7 @@ document.addEventListener('change', e => {
   const t = e.target, r = rec(route?.id);
   if (t.id === 'f-p') { filt.p = t.value; listBody(); } if (t.id === 'f-s') { sort = t.value; listBody(); } if (t.id === 'f-g') { group = t.value; listBody(); }
   if (t.id === 'r-name' && t.value.trim()) { r.name = t.value.trim(); save(); } if (t.id === 'r-note') { r.note = t.value; save(); } if (t.id === 'r-date' && t.value) { r.date = +new Date(t.value + 'T12:00'); save(); }
-  if (t.id === 'c-level') { cut.level = +t.value; cut.more = true; } if (t.id === 'c-min') { cut.min = +t.value; cut.more = true; } if (t.id === 'k-rep') frame.rep = t.checked; if (t.id === 'c-exact') cut.exact = t.checked; if (t.id === 'c-drop') cut.drop = t.checked;
+  if (t.id === 'c-level') { cut.level = +t.value; cut.more = true; } if (t.id === 'c-min') { cut.min = +t.value; cut.more = true; } if (t.id === 'k-rep') frame.rep = t.checked; if (t.id === 'k-hard') frame.hard = t.checked; if (t.id === 'c-exact') cut.exact = t.checked; if (t.id === 'c-drop') cut.drop = t.checked;
   if (t.id === 's-prefix' && t.value.trim()) { const old = prefix() + ' ', w = t.value.trim(); for (const p of db.people) if (p.tmp && p.name.startsWith(old)) p.name = w + ' ' + p.name.slice(old.length); db.set.prefix = w; save(); render(); }
   if (t.id === 's-crop') { for (const x of stills.get(route.id).L) x.whole = !x.box || !t.checked; shotsList(); } if (t.id === 's-drop') stills.get(route.id).drop = t.checked;
   if (t.dataset.recat && t.value.trim()) { cat(t.dataset.recat).name = t.value.trim(); save(); render(); }

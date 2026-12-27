@@ -1,8 +1,8 @@
 // Po każdej zmianie plików aplikacji podbij numer wersji (tu i VERSION w app.js).
-const CACHE = 'szpula-v14';
+const CACHE = 'szpula-v15';
 // Duże, niezmienne biblioteki pobierane przy pierwszym użyciu. Zmień numer po ich podmianie.
 const LIBS = 'szpula-biblioteki-1';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'store.js', 'media.js', 'faces.js', 'file-worker.js', 'manifest.webmanifest', 'fonts/archivo-latin-wdth-normal.woff2', 'fonts/archivo-latin-ext-wdth-normal.woff2', 'ikona-180.png', 'ikona-192.png', 'ikona-512.png'];
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'store.js', 'media.js', 'sps.js', 'faces.js', 'file-worker.js', 'manifest.webmanifest', 'fonts/archivo-latin-wdth-normal.woff2', 'fonts/archivo-latin-ext-wdth-normal.woff2', 'ikona-180.png', 'ikona-192.png', 'ikona-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => n.startsWith('szpula-') && n !== CACHE && n !== LIBS).map(n => caches.delete(n)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
