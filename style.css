@@ -101,4 +101,4 @@ dialog .prow { margin-top: 8px }
 .left { padding: 12px; margin-bottom: 10px; background: var(--box); border-radius: 10px }
 .pics > div { position: relative; min-width: 0 } .pics .th { width: 100% } .pics .ib { position: absolute; top: 0; right: 0; filter: drop-shadow(0 0 3px #000) } .see { display: block; max-width: 100%; max-height: 60vh; margin: 0 auto 12px; border-radius: 5px }
 .nm .cat { display: flex; flex-wrap: wrap; align-items: center; gap: 0 5px; margin-top: 2px } .cat i { width: 9px; height: 9px; border-radius: 50%; background: var(--c) } .cat i:not(:first-child) { margin-left: 6px } #cats { margin-top: 0 }
-.selbar .btn { white-space: nowrap; padding-inline: 10px } .selbar .line { flex: 0 1 auto; min-width: 76px; background: var(--dark) }
+.selbar .btn { white-space: nowrap; padding-inline: 10px } .selbar .btn.line { flex: none; width: auto; min-width: 76px; background: #0c0d1a }

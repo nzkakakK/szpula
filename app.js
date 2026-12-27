@@ -2,7 +2,7 @@ import { get, set, del, picUrl, putPic, delPic, copyFile, removeFile, listFiles,
 import { probe, thumbs, findParts, convert, FORMATS, PHOTO, convertPhoto, drawn, jpeg, findPhotos, photoAt, photosFrom } from './media.js';
 import { scan, rank, sure, MAYBE, peopleAt, differ } from './faces.js';
 
-export const VERSION = 10;
+export const VERSION = 11;
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const view = $('#view'), sheet = $('#sheet');
 const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
