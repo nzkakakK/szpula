@@ -2,7 +2,7 @@ import { get, set, del, picUrl, putPic, delPic, copyFile, removeFile, listFiles,
 import { probe, thumbs, findParts, convert, FORMATS, PHOTO, convertPhoto, drawn, jpeg, findPhotos, photoAt, photosFrom } from './media.js';
 import { scan, rank, sure, MAYBE, peopleAt, differ } from './faces.js';
 
-export const VERSION = 12;
+export const VERSION = 13;
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const view = $('#view'), sheet = $('#sheet');
 const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -359,7 +359,7 @@ function cropView() {
   <h2>Proporcje</h2><div class="chips" id="ratios">${RATIOS.map(([k, n]) => `<button data-act="crop-ratio" data-v="${k}" aria-pressed="${frame.ratio === +k}" style="--c:#f4f1ea">${n}</button>`).join('')}</div>
   <p class="soft" id="crop-size"></p>
   <label class="check"><input type="checkbox" id="k-rep"${frame.rep ? ' checked' : ''}><span>Zastąp obecny plik<small>Tego, co jest poza ramką, nie da się potem odzyskać. Bez tego powstanie drugi wpis, a całe nagranie zostanie.</small></span></label>
-  <button class="btn main" data-act="do-crop">Zapisz przycięte</button>`;
+  <div class="selbar"><button class="btn main" data-act="do-crop">${ico('crop')}Przytnij cały film</button></div>`;
   player(r, $('#play')); const v = media; if (!v) return;
   const s = document.createElement('div'), t = frame.t; s.id = 'crop'; s.style.setProperty('--ar', frame.W / frame.H);
   v.controls = false; v.loop = true; v.preload = 'auto'; v.replaceWith(s); s.append(v);
