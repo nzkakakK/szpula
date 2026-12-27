@@ -112,3 +112,4 @@ dialog .prow { margin-top: 8px }
 .prow[aria-pressed] + .segs.chat { margin: -4px 0 14px }
 #chat { scroll-margin-top: calc(env(safe-area-inset-top) + 56px) }
 .tasks details { margin: 0 } .tasks summary { padding-top: 6px; min-height: 36px; font-size: 14px } .tasks pre { margin: 0 0 8px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text }
+.prof .chips { margin: 8px 0 0 } .prof .chips button { overflow-wrap: anywhere } .prof .two .btn { padding-inline: 6px }
