@@ -116,3 +116,4 @@ dialog .prow { margin-top: 8px }
 .selbar.in { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 6px } .selbar.in b { grid-column: 1/-1; font-size: 15px } .selbar.in .btn { padding-inline: 4px; font-size: 16px } .selbar.in .red { width: 48px }
 .av > .i { width: 30px; height: 30px; margin: auto; color: var(--dark) }
 .selbar.in .btn:not(.main, .red) { background: #0c0d1a }
+.pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 8px } .pics label { position: relative; margin: 0; aspect-ratio: 1 } .pics img { width: 100%; height: 100%; object-fit: cover; border-radius: 50% } .pics input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0 } .pics input:checked + img { box-shadow: 0 0 0 3px #20233a, 0 0 0 6px var(--main) } .pics input:focus-visible + img { outline: 2px solid #fff; outline-offset: 7px } #sheet .pics { padding: 6px }

@@ -3,7 +3,7 @@ import { probe, thumbs, findParts, convert, cropVideo, WAYS, FORMATS, PHOTO, con
 import { scan, rank, sure, MAYBE, peopleAt, differ, chatPeople } from './faces.js';
 import { findNames, sameName, norm, look } from './names.js';
 
-export const VERSION = 20;
+export const VERSION = 21;
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const view = $('#view'), sheet = $('#sheet');
 const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -432,7 +432,7 @@ function stats() {
 const KINDS = [['', 'Wszystko'], ['video', 'Filmy'], ['photo', 'Zdjęcia'], ['audio', 'Dźwięk']];
 let pk = '', sel = null;
 const selBtn = () => `<button class="txt" data-act="select" aria-pressed="${!!sel}">${sel ? 'Anuluj' : 'Zaznacz'}</button>`;
-const selBar = () => sel && route?.v === 'inbox' ? `<div class="selbar in"><b>Zaznaczone: ${sel.size}</b>${[['main', 'in-names', 'Po nazwie'], ['main', 'in-faces', 'Po twarzy'], ['', 'sel-person', 'Do osoby']].map(([c, a, n]) => `<button class="btn ${c}" data-act="${a}"${sel.size ? '' : ' disabled'}>${n}</button>`).join('')}<button class="btn red" data-act="sel-del"${sel.size ? '' : ' disabled'} aria-label="Usuń zaznaczone">${ico('bin')}</button></div>` : sel ? `<div class="selbar"><b>${sel.size}</b><button class="btn main" data-act="sel-person"${sel.size ? '' : ' disabled'}>Do osoby</button><button class="btn line" data-act="sel-scan"${sel.size ? '' : ' disabled'}>Skanuj</button><button class="btn red" data-act="sel-del"${sel.size ? '' : ' disabled'} aria-label="Usuń zaznaczone">${ico('bin')}</button></div>` : '';
+const selBar = () => sel && route?.v === 'inbox' ? `<div class="selbar in"><b>Zaznaczone: ${sel.size}</b>${[['main', 'in-names', 'Po nazwie'], ['main', 'in-faces', 'Po twarzy'], ['', 'sel-person', 'Ręcznie']].map(([c, a, n]) => `<button class="btn ${c}" data-act="${a}"${sel.size ? '' : ' disabled'}>${n}</button>`).join('')}<button class="btn red" data-act="sel-del"${sel.size ? '' : ' disabled'} aria-label="Usuń zaznaczone">${ico('bin')}</button></div>` : sel ? `<div class="selbar"><b>${sel.size}</b><button class="btn main" data-act="sel-person"${sel.size ? '' : ' disabled'}>Do osoby</button><button class="btn line" data-act="sel-scan"${sel.size ? '' : ' disabled'}>Skanuj</button><button class="btn red" data-act="sel-del"${sel.size ? '' : ' disabled'} aria-label="Usuń zaznaczone">${ico('bin')}</button></div>` : '';
 function personView() {
   const p = person(route.id); if (!p) return back(); const all = byDate(recsOf(p.id)), has = KINDS.filter(([k]) => !k || all.some(r => r.kind === k)); if (!has.some(k => k[0] === pk)) pk = ''; const L = all.filter(r => !pk || r.kind === pk), vid = all.filter(r => r.dur);
   top(p.name, `${all.length ? selBtn() : ''}<button class="ib" data-act="edit-person" aria-label="Zmień dane osoby">${ico('gear')}</button>`);
@@ -448,7 +448,7 @@ function inboxView() {
   const L = inbox().sort((a, b) => b.added - a.added), W = guessed().filter(r => L.includes(r)), all = sel && L.length > 0 && L.every(r => sel.has(r.id)); if (sel) sel = new Set([...sel].filter(i => L.some(r => r.id === i)));
   top('Nieskategoryzowane', sel ? selBtn() : '');
   view.innerHTML = L.length ? `${W.length ? `<button class="ask" data-act="names">${ico('who')}<span><b>Wybierz nazwy profili</b>Niepewne: ${many(W)}</span></button>` : ''}
-  ${sel ? `<p class="soft">Zaznacz pliki i wybierz sposób. <b>Po nazwie</b> łączy pliki z tą samą nazwą profilu na ekranie, <b>Po twarzy</b> pliki z tą samą osobą.</p><button class="btn" data-act="sel-all">${all ? 'Odznacz wszystkie' : `Zaznacz wszystkie (${L.length})`}</button>` : `<p class="soft">${total(L)}. Te pliki nie mają jeszcze osoby.</p><button class="btn main" data-act="select">Zaznacz i skanuj</button>`}
+  ${sel ? `<p class="soft">Zaznacz pliki i wybierz sposób. <b>Po nazwie</b> łączy pliki z tą samą nazwą profilu na ekranie, <b>Po twarzy</b> pliki z tą samą osobą. <b>Ręcznie</b> przypiszesz je do profilu albo założysz nowy ze zdjęciem.</p><button class="btn" data-act="sel-all">${all ? 'Odznacz wszystkie' : `Zaznacz wszystkie (${L.length})`}</button>` : `<p class="soft">${total(L)}. Zaznacz pliki, a potem zeskanuj je albo przypisz ręcznie do profilu.</p><button class="btn main" data-act="select">Zaznacz i przypisz</button>`}
   <div class="gal">${L.slice(0, more).map(r => `<button class="card" data-act="rec" data-id="${r.id}" aria-label="${h(r.name)}"${sel ? ` aria-pressed="${sel.has(r.id)}"` : ''}>${mini(r)}</button>`).join('')}</div>${L.length > more ? '<button class="btn" data-act="more">Pokaż więcej</button>' : ''}${selBar()}`
     : `<div class="empty">${ico('shelf')}<h2>Folder jest pusty</h2><p>Nowe pliki pojawią się tutaj po wgraniu.</p><button class="btn main" data-act="add">Dodaj pliki</button></div>`;
 }
@@ -661,6 +661,17 @@ function confirmSheet(title, text, yes, f) { askOk = f; openSheet(title, `<p>${h
 let picking = null, addTo = null;
 const peopleChips = (ok, a = 'pick-person') => `<div class="chips">${[...db.people].sort(byName).filter(ok).map(p => `<button data-act="${a}" data-id="${p.id}" style="--c:${p.color}">${p.pic ? img(p.pic) : ''}${h(p.name)}</button>`).join('')}</div>`;
 const newPersonForm = p => `<form id="f-person"${p ? ` data-rename="${p.id}"` : ''}><label>${p ? 'Imię lub pseudonim' : 'Nowa osoba'}<input name="n" autocomplete="off" required maxlength="40"></label><button class="btn main">Zapisz</button></form>`;
+// Nowy profil ze zdjęciem wybranym spośród zaznaczonych plików i znalezionych na nich twarzy
+function profileForm(L) {
+  const O = L.flatMap(r => r.kind === 'audio' ? [] : [...unknown(r).map(f => f.pic), r.id].map(k => ({ k, r }))).slice(0, 24);
+  return `<form id="f-person"><label>Imię lub nazwa profilu<input name="n" autocomplete="off" required maxlength="40"></label>${O.length ? `<fieldset><legend>Zdjęcie profilu</legend><div class="pics">${O.map(({ k, r }, i) => `<label><input type="radio" name="pic" value="${k}" data-r="${r.id}"${i ? '' : ' checked'} aria-label="${h(r.name)}">${img(k)}</label>`).join('')}</div></fieldset>` : ''}<button class="btn main">Utwórz i przypisz</button></form>`;
+}
+// Zdjęcie profilu jest kopią, więc zostaje także po usunięciu pliku, z którego powstało
+async function portrait(p, key, r) {
+  const b = await get(key, 'pics').catch(() => null); if (b) { const k = 'a' + uid(); await putPic(k, new Blob([b.bytes], { type: b.type })); p.pic = k; await save(); soft(true); }
+  // Twarz z tego pliku staje się wzorcem, żeby apka rozpoznawała tę osobę na następnych
+  if (r && scannable(r) && db.set.faces && !r.seen && !r.faces.length && !queued('face' + r.id) && !waits.has(r.id)) { r.prof = p.id; waits.set(r.id, faceJob(r).then(() => waits.delete(r.id))); }
+}
 function whoSheet(r, f) {
   picking = { r, f }; openSheet(f ? 'Kto to jest?' : 'Kto jest na nagraniu?', `${f ? `<div class="center">${img(f.pic)}</div>` : ''}${peopleChips(p => f || !r.people.includes(p.id))}${newPersonForm()}`);
 }
@@ -793,7 +804,7 @@ const A = {
   'sel-scan': () => { const L = [...sel].filter(i => scannable(rec(i))); if (!L.length) return toast('Nagrań dźwięku ani samych wpisów nie da się przeskanować.'); sel = null; go({ v: 'scan', ids: L, on: new Set(L) }); },
   'scan-tap': d => { route.on.has(d.id) ? route.on.delete(d.id) : route.on.add(d.id); const y = scrollY; render(); scrollTo(0, y); }, 'scan-all': () => { route.on = new Set(route.on.size === route.ids.filter(i => scannable(rec(i))).length ? [] : route.ids); const y = scrollY; render(); scrollTo(0, y); }, 'scan-no': () => { for (const i of route.ids) { const r = rec(i); if (r?.skip === 1) r.skip = 2; } save(); back(); }, 'scan-names': () => scanGo(true), 'scan-faces': () => scanGo(false),
   settings, sort: () => { sel = null; closeSheet(); go({ v: 'sort' }); }, person: (d, e) => { if (sel && !route && tab === 'shelf' && !sheet.open) { sel.has(d.id) ? sel.delete(d.id) : sel.add(d.id); e.setAttribute('aria-pressed', sel.has(d.id)); $('.selbar')?.remove(); view.insertAdjacentHTML('beforeend', mergeBar()); return; } closeSheet(); more = 60; go({ v: 'person', id: d.id }); }, select: () => { sel = sel ? null : new Set(); const y = scrollY; render(); scrollTo(0, y); }, pkind: d => { pk = d.v; more = 60; render(); },
-  'sel-person': () => { const from = route?.v === 'person' ? route.id : null; picking = { recs: [...sel].map(rec).filter(Boolean), from }; openSheet('Do kogo przenieść?', peopleChips(p => p.id !== from) + newPersonForm() + (route?.v === 'inbox' ? '' : '<button class="btn" data-act="to-inbox">Do folderu Nieskategoryzowane</button>')); },
+  'sel-person': () => { const from = route?.v === 'person' ? route.id : null; picking = { recs: [...sel].map(rec).filter(Boolean), from }; openSheet(`Przypisz: ${many(picking.recs)}`, `${db.people.some(p => p.id !== from) ? `<h3>Istniejący profil</h3>${peopleChips(p => p.id !== from)}` : ''}<h3>Nowy profil</h3>${profileForm(picking.recs)}${route?.v === 'inbox' ? '' : '<button class="btn" data-act="to-inbox">Do folderu Nieskategoryzowane</button>'}`); },
   'sel-del': () => { const L = [...sel].map(rec).filter(Boolean); confirmSheet('Usunąć zaznaczone?', `${many(L)} zniknie z apki na zawsze. Oryginały w galerii zostają.`, 'Usuń', async () => { sel = null; for (const r of L) await removeRec(r); prune(); await save(); render(); }); },
   'name-person': () => { const p = person(route.id); openSheet('Kto to jest?', `<div class="center" style="--c:${p.color}">${face(p)}</div>${newPersonForm(p)}`); },
   cats: () => catSheet(), 'cat-f': d => { catF = d.v; if (sel) sel = new Set(); const x = $('#cats').scrollLeft; render(); $('#cats').scrollLeft = x; }, 'sel-cat': () => catSheet([...sel].map(person).filter(Boolean)), 'cat-new': () => catSheet([person(route.id)]),
@@ -863,7 +874,7 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('submit', e => {
   e.preventDefault(); const f = e.target, d = new FormData(f);
-  if (f.id === 'f-person') { const n = d.get('n').trim(); if (!n) return; const old = db.people.find(p => low(p.name) === low(n)); if (f.dataset.rename) { const p = person(f.dataset.rename); if (old && old !== p) { closeSheet(); mergePeople(p, old); route = { ...route, id: old.id }; render(); return toast(`Połączono z: ${old.name}.`); } p.name = n; p.tmp = false; save(); closeSheet(); return render(); } picked(old || addPerson(n)); }
+  if (f.id === 'f-person') { const n = d.get('n').trim(); if (!n) return; const old = db.people.find(p => low(p.name) === low(n)); if (f.dataset.rename) { const p = person(f.dataset.rename); if (old && old !== p) { closeSheet(); mergePeople(p, old); route = { ...route, id: old.id }; render(); return toast(`Połączono z: ${old.name}.`); } p.name = n; p.tmp = false; save(); closeSheet(); return render(); } const pic = d.get('pic'), src = pic && rec($('[name=pic]:checked', f)?.dataset.r), p = old || addPerson(n); picked(p); if (pic && !(old && old.pic)) portrait(p, pic, src); }
   if (f.id === 'f-name') { const n = d.get('n').trim(); if (n) choose(naming, n, byProfile(n)); }
   if (f.id === 'f-merge') { const n = d.get('n').trim(), to = n && db.people.find(p => low(p.name) === low(n)) || n && person([...sel][0]); if (!to) return; if (low(to.name) !== low(n)) to.name = n; to.tmp = false; mergeSel(to); }
   if (f.id === 'f-cats') {
