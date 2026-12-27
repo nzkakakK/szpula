@@ -2,7 +2,7 @@ import { get, set, del, picUrl, putPic, delPic, copyFile, removeFile, listFiles,
 import { probe, thumbs, findParts, convert, cropVideo, WAYS, FORMATS, PHOTO, convertPhoto, drawn, jpeg, findPhotos, photoAt, photosFrom } from './media.js';
 import { scan, rank, sure, MAYBE, peopleAt, differ, chatPeople } from './faces.js';
 
-export const VERSION = 15;
+export const VERSION = 16;
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const view = $('#view'), sheet = $('#sheet');
 const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -56,10 +56,10 @@ async function next() {
   busy = j; j.stop = new AbortController(); j.from = Date.now(); j.p = 0; progress(0); tasksSync(); let r = null, state = 'ok', msg = '';
   if (!wake) wake = await navigator.wakeLock?.request('screen').catch(() => null);
   try { j.stop.signal.throwIfAborted?.(); r = await j.run(progress, j.stop.signal); }
-  catch (e) { state = e.name === 'AbortError' ? 'stop' : 'err'; if (state === 'err') { msg = why(e); console.error(e); toast(j.name + ': ' + msg); } }
+  catch (e) { state = e.name === 'AbortError' ? 'stop' : 'err'; if (state === 'err') { msg = why(e); j.detail = [j.detail, `${e.name}: ${e.message}`].filter(Boolean).join('\n'); console.error(e); toast(j.name + ': ' + msg); } }
   note(j, state, msg); busy = null; j.ok(r); next();
 }
-function note(j, state, msg = '') { log.unshift({ id: j.id, name: j.name, run: j.run, key: j.key, again: j.again, state, msg, t: Date.now(), took: j.from ? (Date.now() - j.from) / 1000 : 0 }); log.splice(60); }
+function note(j, state, msg = '') { log.unshift({ id: j.id, name: j.name, run: j.run, key: j.key, again: j.again, detail: j.detail, state, msg, t: Date.now(), took: j.from ? (Date.now() - j.from) / 1000 : 0 }); log.splice(60); }
 function drop(L) { for (const j of L) { jobs.splice(jobs.indexOf(j), 1); note(j, 'stop'); j.ok(null); } if (!busy) next(); tasksSync(); }
 const why = e => e.plain ? e.message + '.' : e.name === 'QuotaExceededError' ? 'za mało miejsca w telefonie.' : e.message === 'media' ? 'tego formatu telefon nie odczytuje.' : 'coś poszło nie tak. Spróbuj jeszcze raz.';
 const eta = () => { const t = (Date.now() - busy.from) / 1000; return busy.p > .05 && t > 4 ? 'jeszcze około ' + long(Math.max(1, t / busy.p * (1 - busy.p))) : 'trwa ' + long(t); };
@@ -77,7 +77,7 @@ function tasks() {
   view.innerHTML = `${busy ? `<div class="now" id="now"><b>${h(busy.name)}</b><div class="bar2"><i style="width:${busy.p * 100}%"></i></div><p><strong>${Math.round(busy.p * 100)}%</strong><span>${eta()}</span></p><button class="btn" data-act="stop">Przerwij to zadanie</button></div>` : `<div class="now idle"><b>${jobs.length ? 'Kolejka wstrzymana' : 'Nic się teraz nie dzieje'}</b></div>`}
   ${busy || jobs.length ? `<div class="two"><button class="btn main" data-act="pause">${paused ? 'Wznów kolejkę' : 'Wstrzymaj kolejkę'}</button><button class="btn red" data-act="stop-all">Przerwij wszystko</button></div><p class="soft">${paused && busy ? 'Obecne zadanie dokończy się, a następne poczekają. ' : ''}Zostaw apkę otwartą. W tle lub po zablokowaniu ekranu iPhone zatrzymuje pracę.</p>` : ''}
   ${jobs.length ? `<h2>W kolejce: ${jobs.length}</h2><ul class="tasks">${jobs.slice(0, 50).map((j, i) => `<li><b>${h(j.name)}</b>${i ? `<button class="txt" data-act="task-first" data-id="${j.id}">Najpierw</button>` : ''}<button class="ib" data-act="task-drop" data-id="${j.id}" aria-label="Usuń z kolejki">${ico('x')}</button></li>`).join('')}</ul>${jobs.length > 50 ? `<p class="soft">I jeszcze ${jobs.length - 50}.</p>` : ''}` : ''}
-  ${log.length ? `<h2>Ostatnie</h2>${bad > 1 ? `<button class="btn" data-act="retry-all">Ponów nieudane i przerwane (${bad})</button>` : ''}<ul class="tasks">${log.map(l => `<li class="${l.state}"><div><b>${h(l.name)}</b><small>${S[l.state]}${l.msg ? ': ' + h(l.msg.replace(/\.$/, '')) : l.state === 'ok' ? ` w ${long(Math.max(1, l.took))}` : ''}, ${new Date(l.t).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })}</small></div>${l.again && l.state !== 'ok' ? `<button class="txt" data-act="retry" data-id="${l.id}">Ponów</button>` : ''}</li>`).join('')}</ul><button class="btn" data-act="log-clear">Wyczyść historię</button>` : ''}`;
+  ${log.length ? `<h2>Ostatnie</h2>${bad > 1 ? `<button class="btn" data-act="retry-all">Ponów nieudane i przerwane (${bad})</button>` : ''}<ul class="tasks">${log.map(l => `<li class="${l.state}"><div><b>${h(l.name)}</b><small>${S[l.state]}${l.msg ? ': ' + h(l.msg.replace(/\.$/, '')) : l.state === 'ok' ? ` w ${long(Math.max(1, l.took))}` : ''}, ${new Date(l.t).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })}</small>${l.detail ? `<details><summary>Szczegóły</summary><pre>${h(l.detail)}</pre></details>` : ''}</div>${l.again && l.state !== 'ok' ? `<button class="txt" data-act="retry" data-id="${l.id}">Ponów</button>` : ''}</li>`).join('')}</ul><button class="btn" data-act="log-clear">Wyczyść historię</button>` : ''}`;
 }
 const retry = L => { for (const l of L) { log.splice(log.indexOf(l), 1); if (!l.key || !queued(l.key)) job(l.name, l.run, { key: l.key }); } };
 
@@ -426,7 +426,7 @@ document.addEventListener('keydown', e => {
 async function doCrop() {
   const r = rec(route.id), f = frame, rep = f.rep, o = { hard: f.hard, crop: [f.x / f.W, f.y / f.H, f.w / f.W, f.h / f.H] }; back(); toast('Przycinam kadr. Nie zamykaj apki.');
   const title = 'Przycinam kadr: ' + r.name, n = await job(title, async (p, sig) => {
-    o.onWay = w => { if (busy) busy.name = `${title} (${WAYS[w]})`; };
+    o.onWay = (w, log) => { if (busy) { busy.name = `${title} (${WAYS[w]})`; busy.detail = log; } };
     if (!rep) return make(r, o, { name: r.name + ', kadr', date: r.date, people: r.people, acts: r.acts, marks: r.marks.map(m => ({ ...m, id: uid() })), nofaces: true }, p, sig);
     const old = r.file; await make(r, o, { twin: r, name: r.name, nofaces: true }, p, sig); forget(r.id); await removeFile(old).catch(console.warn); return r;
   }, { first: true });
@@ -476,9 +476,9 @@ async function shotsSave() {
 }
 const okFmt = r => { const f = { m4v: 'mp4', aac: 'm4a', flac: 'm4a', ogg: 'm4a', opus: 'm4a', ts: 'mp4' }[r.ext] || r.ext; return FORMATS[f] ? f : r.kind === 'video' ? 'mp4' : 'm4a'; };
 async function make(r, o, extra, p, sig) {
-  const fmt = o.fmt || okFmt(r), name = `${uid()}.${fmt}`, src = await readFile(r);
+  let name = `${uid()}.${o.fmt || okFmt(r)}`; const fmt = o.fmt || okFmt(r), src = await readFile(r);
   let hid = r.hid && !o.exact && !o.codec && !o.height; // plik ma w sobie ukryty obraz spoza ramki
-  try { if (r.kind === 'photo') await copyFile(name, await convertPhoto(src, fmt, o.height)); else { const w = await (o.crop ? cropVideo : convert)(src, name, { ...o, fmt, date: r.date }, x => p(x * .95), sig); if (o.crop) hid = w === 'header'; } const f = await readFile({ file: name, ext: fmt, date: r.date }, (extra.name || r.name) + '.' + fmt); return await add(f, { ...extra, hid }, p, sig, name); }
+  try { if (r.kind === 'photo') await copyFile(name, await convertPhoto(src, fmt, o.height)); else { const w = await (o.crop ? cropVideo : convert)(src, name, { ...o, fmt, date: r.date }, x => p(x * .95), sig); if (o.crop) { hid = w.way === 'header'; name = w.name; } } const f = await readFile({ file: name, ext: fmt, date: r.date }, (extra.name || r.name) + '.' + fmt); return await add(f, { ...extra, hid }, p, sig, name); }
   catch (e) { await removeFile(name).catch(() => {}); throw e; }
 }
 async function doCut() {

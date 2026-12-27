@@ -231,37 +231,51 @@ async function cropWay(way, src, out, { left: l, top: t, width: w, height: h }) 
     } finally { f.close(); }
   } };
 }
-// Podobieństwo układu obrazu, niezależne od odcienia i jasności
+// Podobieństwo układu obrazu (1: taki sam), niezależne od odcienia i jasności
 function alike(a, b) {
   const n = a.length, m = x => x.reduce((s, v) => s + v, 0) / n, ma = m(a), mb = m(b); let ab = 0, aa = 0, bb = 0; for (let i = 0; i < n; i++) { const x = a[i] - ma, y = b[i] - mb; ab += x * y; aa += x * x; bb += y * y; }
-  return Math.abs(ma - mb) < 40 && (aa / n < 9 && bb / n < 9 || ab / Math.sqrt(aa * bb) > .93);
+  return Math.abs(ma - mb) > 40 ? 0 : aa / n < 9 && bb / n < 9 ? 1 : ab / Math.sqrt(aa * bb);
 }
+const same = (a, b, where) => { const k = alike(a, b); if (!(k > .93)) throw new Error(`${where}: inny obraz (${k.toFixed(2)})`); };
 // Czy ten telefon pokazuje wynik tak, jak wycinek oryginału. Przy samym nagłówku sprawdzamy też odtwarzacz, bo niektóre pomijają przesunięcie ramki
 async function sameCrop(file, out, part, W, H, dur, player, signal) {
   const b = [part.left / W, part.top / H, part.width / W, part.height / H], times = [dur * .15, dur * .7], G = [];
   for await (const f of frames(file, times, 1280, signal)) G.push(gray(f.canvas, b));
-  let i = 0; for await (const f of frames(out, times, 1280, signal)) if (Math.abs(f.canvas.width / f.canvas.height / (part.width / part.height) - 1) > .02 || !alike(G[i++], gray(f.canvas))) return false;
-  if (!G.length || i !== G.length) return false; if (!player) return true;
+  let i = 0; for await (const f of frames(out, times, 1280, signal)) { if (Math.abs(f.canvas.width / f.canvas.height / (part.width / part.height) - 1) > .02) throw new Error(`dekoder: rozmiar ${f.canvas.width}×${f.canvas.height}`); same(G[i++], gray(f.canvas), 'dekoder'); }
+  if (!G.length || i !== G.length) throw new Error(`dekoder: klatki ${i} z ${G.length}`); if (!player) return;
   const { v, until, free } = element(out); v.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none'; document.body.append(v);
   try {
     const p = until('loadeddata'); v.play().catch(() => {}); await p; v.pause();
-    for (const [k, t] of times.entries()) { stop(signal); const p = until('seeked'); v.currentTime = t; await p; if (v.videoWidth !== part.width || v.videoHeight !== part.height) return false; const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0); if (!alike(G[k], gray(c))) return false; }
-    return true;
+    for (const [k, t] of times.entries()) { stop(signal); const p = until('seeked'); v.currentTime = t; await p; if (v.videoWidth !== part.width || v.videoHeight !== part.height) throw new Error(`odtwarzacz: rozmiar ${v.videoWidth}×${v.videoHeight}`); const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0); same(G[k], gray(c), 'odtwarzacz'); }
   } finally { v.remove(); free(); }
 }
-// Przycina kadr najszybszym sposobem, który na tym telefonie daje dobry obraz; sprawdza to najpierw na dwóch sekundach. Zwraca nazwę sposobu
+// iPhone odbiera dekoder i koder apce schowanej w tle. Wtedy czekamy na powrót i robimy to samo jeszcze raz
+let away = false; document.addEventListener('visibilitychange', () => { if (document.hidden) away = true; });
+const visible = signal => new Promise((ok, no) => { const f = () => { if (!document.hidden || signal?.aborted) { document.removeEventListener('visibilitychange', f); signal?.removeEventListener('abort', f); try { stop(signal); ok(); } catch (e) { no(e); } } }; document.addEventListener('visibilitychange', f); signal?.addEventListener('abort', f); f(); });
+// Przycina kadr najszybszym sposobem, który na tym telefonie daje dobry obraz; sprawdza to najpierw na dwóch sekundach.
+// Każda próba ma własny plik, żeby spóźnione sprzątanie po poprzedniej nie ruszyło następnej. onWay dostaje sposób i opis nieudanych prób
 export async function cropVideo(file, name, { hard, onWay, ...o }, onProgress, signal) {
-  const inp = await open(file); let part, W, H, dur, a;
-  try { const src = await inp.getPrimaryVideoTrack(); part = await cropPart(src, o.crop); W = await src.getDisplayWidth(); H = await src.getDisplayHeight(); a = await src.getRotation(); dur = await inp.computeDuration(); } finally { inp.dispose(); }
-  const good = async (d, way) => { if (!await sameCrop(file, await readFile({ file: name, ext: o.fmt, date: o.date }, name), part, W, H, d, way === 'header', signal)) throw new Error('inny obraz'); };
-  for (const way of ['header', 'direct', 'copy']) {
-    if (way === 'header' && hard || a && !['mp4', 'mov'].includes(o.fmt)) continue;
-    try {
-      onWay?.(way); if (dur > 6) { await convert(file, name, { ...o, way, start: 0, end: 2 }, null, signal); await good(2, way); }
-      await convert(file, name, { ...o, way }, onProgress, signal); await good(dur, way); return way;
-    } catch (e) { stop(signal); if (e.name === 'QuotaExceededError') throw e; console.warn(way, e); await removeFile(name).catch(() => {}); }
+  const inp = await open(file), log = []; let part, W, H, dur, a;
+  try { const src = await inp.getPrimaryVideoTrack(); part = await cropPart(src, o.crop); W = await src.getDisplayWidth(); H = await src.getDisplayHeight(); a = await src.getRotation(); dur = await inp.computeDuration(); log.push(`${(await src.getDecoderConfig())?.codec}, ${W}×${H}, obrót ${a}, ${Math.round(dur)} s, ramka ${part.width}×${part.height} od ${part.left},${part.top}`); } finally { inp.dispose(); }
+  let n = 0, last; const run = async (way, extra, d, onP) => {
+    const to = name.replace(/(?=\.[^.]+$)/, '-' + n++);
+    try { await convert(file, to, { ...o, way, ...extra }, onP, signal); if (way) await sameCrop(file, await readFile({ file: to, ext: o.fmt, date: o.date }, to), part, W, H, d, way === 'header', signal); return to; }
+    catch (e) { await removeFile(to).catch(() => {}); throw e; }
+  };
+  for (const way of ['header', 'direct', 'copy', 'canvas']) {
+    if (way === 'header' && hard || way !== 'canvas' && a && !['mp4', 'mov'].includes(o.fmt)) continue;
+    for (let left = 5; left > 0; left--) {
+      let step = 'całość'; await visible(signal); away = false; onWay?.(way, log.join('\n'));
+      try {
+        if (way === 'canvas') return { way, name: await run(undefined, {}, dur, onProgress) };
+        if (dur > 6) { step = 'próbka'; await removeFile(await run(way, { start: 0, end: 2 }, 2, null)); step = 'całość'; }
+        return { way, name: await run(way, {}, dur, onProgress) };
+      } catch (e) {
+        stop(signal); if (e.name === 'QuotaExceededError' || e.plain && way === 'canvas') throw e; console.warn(way, e); last = e; log.push(`${way}, ${step}${away ? ', apka w tle' : ''}: ${e.name} ${e.message}`); onWay?.(way, log.join('\n')); if (!away) break;
+      }
+    }
   }
-  onWay?.('canvas'); await convert(file, name, o, onProgress, signal); return 'canvas';
+  throw last;
 }
 export async function convert(file, name, { fmt, codec, height, start, end, exact, crop, way, date }, onProgress, signal) {
   const m = await mb(), audio = FORMATS[fmt][1] === 'audio', inp = await open(file);
