@@ -1,9 +1,9 @@
 import { get, set, del, picUrl, putPic, delPic, copyFile, removeFile, listFiles, readFile, print, TYPES } from './store.js';
 import { probe, thumbs, findParts, convert, cropVideo, WAYS, FORMATS, PHOTO, convertPhoto, drawn, jpeg, findPhotos, photoAt, photosFrom } from './media.js';
 import { scan, rank, sure, MAYBE, peopleAt, differ, chatPeople } from './faces.js';
-import { findNames, sameName } from './names.js';
+import { findNames, sameName, norm, look } from './names.js';
 
-export const VERSION = 18;
+export const VERSION = 19;
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const view = $('#view'), sheet = $('#sheet');
 const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -96,7 +96,7 @@ async function importFiles(files, to) {
   }).then(r => {
     if (r === null) bad++;
     if (--left) return; const done = got.length, s = [done && 'Wgrano: ' + done, same && 'już były: ' + same, bad && 'pominięto: ' + bad].filter(Boolean).join(', '); if (done || same) toast(s + '.');
-    const L = got.filter(r => r.skip === 1); if (!L.length) return; if (db.set.names) namesFor(L); else if (free()) go({ v: 'scan', ids: L.map(r => r.id), on: new Set() });
+    const L = got.filter(r => inbox().includes(r)); if (!L.length) return; toast(s + '. Nowe pliki czekają w folderze Nieskategoryzowane.'); if (db.set.names) namesFor(L.filter(scannable));
   });
 }
 // Czy można teraz otworzyć okno albo ekran, nie przerywając niczego
@@ -107,7 +107,7 @@ function report(L) {
   L = L.filter(r => db.recs.includes(r)); if (!L.length) return;
   const R = others().map(p => [p, L.filter(r => r.people.includes(p.id))]).filter(x => x[1].length).sort((a, b) => b[1].length - a[1].length), U = L.filter(r => unknown(r).length), N = L.filter(r => loose(r) && !unknown(r).length);
   if (sheet.open || !lock.hidden || !route && tab === 'tasks' || ['cut', 'crop', 'shots', 'chat', 'scan', 'names'].includes(route?.v) || media && !media.paused) return toast(`Posortowano. Przypisane: ${L.filter(r => !loose(r)).length}, do potwierdzenia: ${U.length}.`);
-  openSheet('Posortowane', `${R.map(([p, Q]) => row(p, Q)).join('')}${U.length ? `<p>Niepewne twarze: ${many(U)}.</p><button class="btn main" data-act="sort">Potwierdź osoby</button>` : ''}${N.length ? `<p>Bez rozpoznanej twarzy: ${many(N)}.</p><button class="btn" data-act="loose">Pokaż nieprzypisane</button>` : ''}${U.length ? '' : '<button class="btn main" data-act="close">Gotowe</button>'}`);
+  openSheet('Posortowane', `${R.map(([p, Q]) => row(p, Q)).join('')}${U.length ? `<p>Niepewne twarze: ${many(U)}.</p><button class="btn main" data-act="sort">Potwierdź osoby</button>` : ''}${N.length ? `<p>Bez rozpoznanej twarzy: ${many(N)}.</p><button class="btn" data-act="loose">Pokaż folder Nieskategoryzowane</button>` : ''}${U.length ? '' : '<button class="btn main" data-act="close">Gotowe</button>'}`);
 }
 async function add(file, o, p, sig, move) {
   const info = await probe(file), id = o.twin?.id || uid(), ext = (file.name.match(/\.([a-z0-9]+)$/i)?.[1] || ({ video: 'mp4', photo: 'jpg' })[info.kind] || 'm4a').toLowerCase(), name = `${id}-${uid()}.${ext}`;
@@ -123,11 +123,12 @@ async function register(file, stored, info, ext, id, o) {
   if (o.hint?.length) r.hint = [...o.hint];
   Object.assign(r, { hid: !!o.hid, file: stored, ext, size: file.size, dur: info.dur || 0, kind: info.kind, w: info.w, h: info.h, vc: info.vc, ac: info.ac, key: o.key || await print(file), gone: false });
   if (!move0(o)) r.shot = info.date || null;
-  // skip 1: czeka na decyzję, co przeskanować; 2: bez skanowania
+  // skip 1: nowy, jeszcze nieskanowany; 2: bez skanowania
   if (o.ask && r.kind !== 'audio' && !r.seen) r.skip = o.twin ? 2 : o.ask;
   if (!o.twin) {
     r.people = [...(o.people || [])]; r.acts = [...(o.acts || [])]; r.marks = o.marks || [];
-    if (!r.people.length && !o.hint) r.people = db.people.filter(q => [q.name, ...q.alias || []].some(n => named(file.name, n))).map(q => q.id);
+    // Nowe pliki czekają w folderze Nieskategoryzowane, a nazwę z pliku bierze pod uwagę dopiero skanowanie
+    if (!r.people.length && !o.hint && o.ask !== 1) r.people = db.people.filter(q => [q.name, ...q.alias || []].some(n => named(file.name, n))).map(q => q.id);
     for (const a of db.acts) if (named(file.name, a.name) && !r.acts.includes(a.id)) r.acts.push(a.id);
     db.recs.push(r);
   }
@@ -161,10 +162,15 @@ function faceJob(r, loud) {
   }, { key: 'face' + r.id });
 }
 /* ---------- nazwy profili ---------- */
+// Folder Nieskategoryzowane: wszystko, co nie ma jeszcze żadnej osoby
+const inbox = () => { const T = new Set(db.people.map(p => p.id)); return db.recs.filter(r => !r.people.some(i => T.has(i))); };
+function toInbox(L) { for (const r of L) { r.people = []; r.auto = []; r.skip = 2; delete r.prof; delete r.names; delete r.hint; for (const f of r.faces) f.p = '-'; } prune(); save(); }
 const scannable = r => r && !r.gone && r.kind !== 'audio';
 // Nazwy i inne nazwy osób, bez założonych automatycznie „Osoba N”
 const known = () => db.people.filter(p => !p.me).flatMap(p => [...p.tmp ? [] : [p.name], ...p.alias || []].map(n => [n, p]));
 const byProfile = n => known().find(([k]) => sameName(k, n))?.[1];
+// Słowa, które nigdy nie są szukaną nazwą: własne nazwy i te odrzucone przez użytkownika
+const notName = () => [...db.set.not || [], ...db.people.filter(p => p.me).flatMap(p => [p.name, ...p.alias || []])];
 const guessed = () => db.recs.filter(r => r.names?.length && !r.gone);
 // Pozycja „Osoba N”, w której leży plik, o ile to jedyna osoba na nim
 const soloOf = r => { const L = r.people.map(person).filter(q => q && !q.me); return L.length === 1 && L[0].tmp ? L[0] : null; };
@@ -175,15 +181,16 @@ const strays = r => r.people.filter(i => { const q = person(i); return q && !q.m
 // Czy scalenie połączyłoby dwie osoby o wyraźnie różnych twarzach
 const clash = (r, p) => { const q = soloOf(r); return !!q && q !== p && !strays(r).includes(q.id) && q.faces?.length > 0 && rank({ d: q.faces }, [p])[0]?.m > MAYBE; };
 // Pliki przypisane automatycznie do pozycji „Osoba N”. unread: tylko te, na których nazwy jeszcze nie szukano
-const unnamed = unread => { const Q = new Set([busy, ...jobs].map(j => j?.key)), T = new Set(db.people.filter(p => p.tmp).map(p => p.id)); return db.recs.filter(r => scannable(r) && r.skip !== 1 && r.people.some(i => T.has(i)) && !Q.has('name' + r.id) && !(unread && (r.named || r.names?.length || r.prof))); };
+const unnamed = unread => { const Q = new Set([busy, ...jobs].map(j => j?.key)), T = new Set(db.people.filter(p => p.tmp).map(p => p.id)); return db.recs.filter(r => scannable(r) && r.skip !== 1 && r.people.some(i => T.has(i)) && !Q.has('name' + r.id) && !(unread && (r.named === 2 || r.prof))); };
 const settled = r => r.people.some(i => { const p = person(i); return p && !p.me && !p.tmp && !weak(r, i); }) && !r.people.some(i => person(i)?.tmp);
 // auto: zbiorcze skanowanie dodanych plików. Gdy pozycja dostała już imię z innego pliku, jej reszty nie trzeba czytać
 function nameJob(r, auto) {
   if (r.skip === 1) r.skip = 2;
   return job('Szukam nazwy: ' + r.name, async (p, sig) => {
     if (!rec(r.id) || auto && settled(r)) return;
-    let R; try { R = await findNames(await readFile(r), r.dur, r.kind === 'photo', known().map(k => k[0]), p, sig); }
-    catch (e) { if (e.name !== 'AbortError' && navigator.onLine && rec(r.id)) { r.named = true; save(); } throw e; } if (!rec(r.id)) return; r.named = true;
+    let R; try { R = await findNames(await readFile(r), r.dur, r.kind === 'photo', known().map(k => k[0]), p, sig, notName()); }
+    catch (e) { if (e.name !== 'AbortError' && navigator.onLine && rec(r.id)) { r.named = 2; save(); } throw e; } if (!rec(r.id)) return; r.named = 2;
+    r.ns = R.stats; if (!R.found) R.found = known().find(([n]) => named(r.name, n))?.[0] || null;
     const q = R.found && byProfile(R.found);
     if (q && !r.no.includes(q.id) && !clash(r, q)) { bind(r, R.found, q); r.auto = [...new Set([...r.auto || [], q.id])]; }
     else if (auto && settled(r)) delete r.names;
@@ -193,7 +200,7 @@ function nameJob(r, auto) {
   }, { key: 'name' + r.id });
 }
 async function namesFor(L, auto) {
-  const R = await Promise.all(L.map(r => nameJob(r, auto))); if (!R.some(Boolean)) return; L = L.filter(r => rec(r.id));
+  const R = await Promise.all(L.map(r => nameJob(r, auto))); if (!R.some(Boolean)) return; autoNames(); soft(true); L = L.filter(r => rec(r.id));
   const own = r => person(r.prof) || auto && !r.names?.length && r.people.map(person).find(p => p && !p.me && !p.tmp) || null, A = L.filter(own), B = L.filter(r => !own(r) && r.names?.length), C = L.length - A.length - B.length;
   const text = [A.length && `Przypisane: ${A.length}`, B.length && `do wyboru: ${B.length}`, C && `bez nazwy: ${C}`].filter(Boolean).join(', ') + '.'; if (!rec(L[0]?.id)) return;
   if (!free()) return toast('Nazwy profili. ' + text + (B.length ? ' Wybór czeka w zakładce Osoby.' : ''));
@@ -219,7 +226,7 @@ function choose(r, name, p) {
 let naming = null;
 function profileSheet(r, name = '') {
   naming = r; const q = soloOf(r), solo = q && !strays(r).includes(q.id) ? q : null, P = db.people.filter(p => !p.me);
-  openSheet('Czyj to profil?', `<form id="f-name"><label>Nazwa profilu<input name="n" value="${h(name)}" autocomplete="off" autocapitalize="off" required maxlength="40"></label><button class="btn main">${solo ? `Nazwij tak pozycję ${h(solo.name)}` : 'Zapisz jako nową osobę'}</button></form>${P.length ? `<h3>Albo dopisz do istniejącej</h3>${peopleChips(p => !p.me, 'name-put')}` : ''}`);
+  openSheet('Czyj to profil?', `<form id="f-name"><label>Nazwa profilu<input name="n" value="${h(name)}" autocomplete="off" autocapitalize="off" required maxlength="40"></label><button class="btn main">${solo ? `Nazwij tak pozycję ${h(solo.name)}` : 'Zapisz jako nową osobę'}</button></form>${P.length ? `<h3>Albo dopisz do istniejącej</h3>${peopleChips(p => !p.me, 'name-put')}` : ''}${name ? `<button class="btn" data-act="name-not" data-n="${h(name)}">To nie jest nazwa tej osoby</button><p class="soft">Na przykład Twój własny nick albo napis serwisu. Apka przestanie go brać pod uwagę.</p>` : ''}`);
 }
 // Pliki jednej pozycji „Osoba N” to jeden wybór; najpierw nazwy widoczne na największej liczbie plików
 function nameGroups() {
@@ -229,9 +236,55 @@ function nameGroups() {
     return { p, L, N: N.sort((a, b) => b.n - a.n || a.i / a.n - b.i / b.n).slice(0, 8) };
   }).sort((a, b) => b.L.length - a.L.length);
 }
+// Wybór nazwy bez pytania, na podstawie wszystkich czekających plików naraz. Wątpliwe zostają na liście
+function decide(G) {
+  const C = new Map(), of = t => { const k = norm(t); let c = C.get(k); if (!c) { for (const x of C.values()) if (k.length > 6 && sameName(x.t, t)) { c = x; break; } C.set(k, c ||= { t, units: new Set(), files: new Set(), spell: new Map() }); } return c; };
+  for (const g of G) for (const r of g.L) for (const t of r.names) { const c = of(t); c.units.add(g); c.files.add(r); c.spell.set(t, (c.spell.get(t) || 0) + 1); }
+  // Nazwa widoczna przy różnych twarzach albo prawie wszędzie obok innej nazwy to własny nick lub napis serwisu
+  const acct = t => look(t) >= .7;
+  const usual = c => {
+    if (c.usual !== undefined) return c.usual; if (db.set.often?.some(t => sameName(t, c.t))) return c.usual = true; const U = [...c.units], F = U.map(g => g.p?.faces).filter(f => f?.length).slice(0, 8);
+    const alien = U.length > 2 && F.some((a, i) => F.some((b, j) => j > i && rank({ d: a }, [{ id: '', faces: b }])[0].m > MAYBE));
+    c.usual = alien || G.length > 4 && U.length > .6 * G.length && U.filter(g => g.L.some(r => r.names.some(t => acct(t) && of(t) !== c))).length > U.length / 2;
+    // Pamiętamy to, bo po rozdzieleniu plików nie byłoby już z czym porównać. Do ręcznego wyboru nazwa nadal zostaje
+    if (c.usual) db.set.often = [...db.set.often || [], c.t]; return c.usual;
+  };
+  const out = [];
+  for (const g of G) {
+    const K = new Map();
+    for (const r of g.L) r.names.forEach((t, i) => {
+      const c = of(t); if (usual(c)) return; const st = r.ns?.[t], many = c.files.size > 1, still = st && (r.kind === 'photo' || st.p >= .5), a = Math.max(look(t), st?.l || 0) >= .7;
+      const ok = a ? t.length > 3 && (many || (st ? st.c >= 65 && (r.kind === 'photo' || st.p >= .3) : i === 0))
+        // Zwykłe słowo, np. samo imię, musi stać u góry ekranu i wyróżniać kilka plików spośród reszty
+        : many && still && st.y < .25 && /^\p{Lu}/u.test(t) && G.length > 3 && c.units.size <= G.length / 3;
+      if (!ok) return; const v = Math.max(look(t), st?.l || 0) + (many ? .8 : 0) + (st && r.kind !== 'photo' && st.p >= .5 ? 1 : 0) + (st?.y < .2 ? .5 : 0), o = K.get(c); if (!o || o.v < v) K.set(c, { c, v, r, k: norm(t) });
+    });
+    // „star92” obok „kasia_star92” to ucięty odczyt tej samej nazwy
+    const L = [...K.values()].filter(x => ![...K.values()].some(y => y !== x && y.k.length > x.k.length && y.k.includes(x.k))).sort((a, b) => b.v - a.v);
+    if (L[0] && !(L[1] && L[0].v - L[1].v < .4)) out.push({ g, c: L[0].c, v: L[0].v });
+  }
+  return out.sort((a, b) => b.v - a.v);
+}
+function autoNames() {
+  let all = 0;
+  for (let k = 0; k < 3; k++) {
+    let n = 0;
+    for (const { g, c } of decide(nameGroups())) {
+      const name = [...c.spell].sort((a, b) => b[1] - a[1])[0][0];
+      for (const r of g.L) {
+        if (!r.names?.some(t => sameName(t, name))) continue; const p = byProfile(name); if (p && (r.no.includes(p.id) || clash(r, p))) continue;
+        const q = bind(r, name, p); r.auto = [...new Set([...r.auto || [], q.id])]; n++;
+      }
+    }
+    if (!n) break; all += n; tidy();
+  }
+  if (all) settle(); return all;
+}
+// Reszta plików tej samej osoby nie potrzebuje już osobnego wyboru
+const tidy = () => { for (const q of guessed()) if (q.people.some(i => { const p = person(i); return p && !p.me && !p.tmp && !weak(q, i) && db.recs.some(r => r.prof === i); })) delete q.names; };
 function namesView() {
   top('Nazwy profili'); const G = nameGroups().slice(0, 40);
-  view.innerHTML = G.length ? '<p class="soft">Dotknij nazwy profilu, którą widać na nagraniu. Apka zapamięta ją i następnym razem przypisze sama.</p>' + G.map(({ p, L, N }) => `<div class="face prof">${img(L[0].id)}<div><b>${h(p ? p.name : L[0].name)}</b>${p ? `<small>${many(recsOf(p.id))}</small>` : ''}<div class="chips">${N.map(n => `<button data-act="name-pick" data-id="${n.r.id}" data-n="${h(n.t)}">${h(n.t)}${n.n > 1 ? ` <small>${n.n}×</small>` : ''}</button>`).join('')}</div><div class="two"><button class="btn" data-act="name-pick" data-id="${L[0].id}">Wpisz inną</button><button class="btn" data-act="name-none" data-id="${L[0].id}">Pomiń</button></div></div></div>`).join('') : `<div class="empty">${ico('who')}<h2>Wszystko wybrane</h2></div>`;
+  view.innerHTML = G.length ? '<p class="soft">Tu apka nie ma pewności, która nazwa jest właściwa. Dotknij jej, a pozostałe pliki z tą nazwą przypiszą się same.</p>' + G.map(({ p, L, N }) => `<div class="face prof">${img(L[0].id)}<div><b>${h(p ? p.name : L[0].name)}</b>${p ? `<small>${many(recsOf(p.id))}</small>` : ''}<div class="chips">${N.map(n => `<button data-act="name-pick" data-id="${n.r.id}" data-n="${h(n.t)}">${h(n.t)}${n.n > 1 ? ` <small>${n.n}×</small>` : ''}</button>`).join('')}</div><div class="two"><button class="btn" data-act="name-pick" data-id="${L[0].id}">Wpisz inną</button><button class="btn" data-act="name-none" data-id="${L[0].id}">Pomiń</button></div></div></div>`).join('') : `<div class="empty">${ico('who')}<h2>Wszystko wybrane</h2></div>`;
 }
 /* ---------- co przeskanować ---------- */
 function scanView() {
@@ -246,13 +299,20 @@ function scanView() {
 const scanGroups = L => { const G = new Map(); for (const r of L) { const p = r.people.map(person).find(q => q?.tmp); if (p) G.set(p, [...G.get(p) || [], r]); } return [...G].sort((a, b) => b[1].length - a[1].length || byName(a[0], b[0])); };
 // Ekran skanowania plików z pozycji „Osoba N”: wszystkich albo jednej
 function scanAuto(p) {
-  const L = unnamed().filter(r => !p || r.people.includes(p.id)), N = L.filter(r => !r.named && !r.names?.length && !r.prof); closeSheet(); sel = null;
+  const L = unnamed().filter(r => !p || r.people.includes(p.id)), N = L.filter(r => r.named !== 2 && !r.prof); closeSheet(); sel = null;
   if (!L.length) return toast('Nie ma plików do sprawdzenia. Wszystkie mają już osobę z imieniem albo czekają w kolejce.');
   go({ v: 'scan', auto: true, ids: L.map(r => r.id), on: new Set((N.length ? N : L).map(r => r.id)) });
 }
+function inScan(names) {
+  const all = [...sel].map(rec).filter(Boolean), L = all.filter(scannable); if (!L.length) return toast('Nagrań dźwięku ani samych wpisów nie da się przeskanować.');
+  for (const r of L) if (r.skip === 1) r.skip = 2; sel = null; save(); render(); toast(`${names ? 'Szukam nazw' : 'Szukam twarzy'}: ${many(L)}. Nie zamykaj apki.`); names ? namesFor(L) : facesFor(L);
+}
 function scanGo(names) {
   const auto = route.auto, L = [...route.on].map(rec).filter(scannable); for (const i of route.ids) { const r = rec(i); if (r?.skip === 1) r.skip = 2; } save(); back(); toast(`${names ? 'Szukam nazw' : 'Szukam twarzy'}: ${many(L)}. Nie zamykaj apki.`);
-  if (names) return namesFor(L, auto); for (const r of L) if (!waits.has(r.id)) waits.set(r.id, faceJob(r).then(() => waits.delete(r.id))); Promise.all(L.map(r => waits.get(r.id))).then(() => { soft(); report(L); });
+  if (names) return namesFor(L, auto); facesFor(L);
+}
+function facesFor(L) {
+  for (const r of L) if (!waits.has(r.id)) waits.set(r.id, faceJob(r).then(() => waits.delete(r.id))); Promise.all(L.map(r => waits.get(r.id))).then(() => { soft(); report(L); });
 }
 function assign(r) {
   let n = 0; const can = f => db.people.filter(q => !r.no.includes(q.id) && !f.not?.includes(q.id) && !(f.apart || []).some(i => r.faces[i]?.p === q.id));
@@ -271,20 +331,10 @@ function settle() {
   for (const r of db.recs) assign(r);
   const L = db.recs.flatMap(r => unknown(r).map(f => ({ r, f }))).sort((a, b) => b.f.n - a.f.n);
   for (const { r, f } of L) { if (f.p || guess(r, f)) continue; teach(r, f, fresh()); for (const q of db.recs) assign(q); }
-  place(); prune(); save();
+  prune(); save();
 }
 const prefix = () => db.set.prefix || 'Osoba';
 function fresh() { const w = prefix() + ' ', n = Math.max(0, ...db.people.map(p => p.name.startsWith(w) ? +p.name.slice(w.length) || 0 : 0)) + 1; return addPerson(w + n, { tmp: true }); }
-// Plik bez widocznej twarzy: trafia do osoby z nagrań zrobionych w tym samym czasie, a gdy takich nie ma, dostaje własną pozycję na liście
-function place() {
-  if (!db.set.faces) return;
-  const one = r => { const L = r.people.filter(i => person(i) && !person(i).me); return L.length === 1 ? L[0] : null; }, near = 45 * 60e3;
-  for (const r of [...db.recs].sort((a, b) => a.date - b.date)) {
-    if (r.people.some(person) || r.free || unknown(r).length || r.kind !== 'audio' && !r.seen && !r.faces.length && !r.gone || waits.has(r.id) && !r.seen) continue;
-    let best = null, d = near; if (r.shot) for (const q of db.recs) if (q !== r && q.shot && Math.abs(q.shot - r.shot) < d) { const p = one(q); if (p && !r.no.includes(p)) { best = p; d = Math.abs(q.shot - r.shot); } }
-    const p = best || fresh().id; r.people.push(p); r.auto = [...r.auto || [], p];
-  }
-}
 // Osoby założone automatycznie znikają, gdy nic już do nich nie należy
 const prune = () => { db.people = db.people.filter(p => !p.tmp || db.recs.some(r => r.people.includes(p.id))); };
 function mergePeople(from, to) {
@@ -305,7 +355,7 @@ function render() {
   if (media) { media.pause(); URL.revokeObjectURL(media.src); media = null; }
   $('#tabs').innerHTML = TABS.map(([k, n, i]) => `<button data-act="tab" data-v="${k}" aria-current="${!route && tab === k}">${ico(i)}<span>${n}</span></button>`).join('') + `<button class="add" data-act="add">${ico('plus')}<span>Dodaj</span></button>`;
   tasksSync(); const v = route?.v || tab; view.className = v;
-  ({ shelf, list, stats, tasks, rec: recView, person: personView, cut: cutView, crop: cropView, shots: shotsView, chat: chatView, scan: scanView, names: namesView, sort: sortView })[v](); hydrate(view);
+  ({ shelf, list, stats, tasks, rec: recView, person: personView, cut: cutView, crop: cropView, shots: shotsView, chat: chatView, scan: scanView, names: namesView, inbox: inboxView, sort: sortView })[v](); hydrate(view);
 }
 // Odświeżenie po zadaniu w tle: nie przerywa odtwarzania ani pisania
 function soft(faces) { if (route?.v === 'rec') { if (faces) recParts(); return; } if (['cut', 'crop', 'shots', 'chat'].includes(route?.v) || view.contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return; const y = scrollY; render(); scrollTo(0, y); }
@@ -315,7 +365,7 @@ const total = L => { const d = sum(L, r => r.dur); return many(L) + (d ? ', ' + 
 const byDate = L => [...L].sort((a, b) => b.date - a.date);
 const face = (p, L = p ? recsOf(p.id) : []) => p?.pic ? img(p.pic) : L.some(r => r.kind !== 'audio') ? img(byDate(L).find(r => r.kind !== 'audio').id) : `<span class="mono">${h((p?.name || '?')[0].toUpperCase())}</span>`;
 const mini = r => `<span class="th">${r.kind === 'audio' ? REEL : img(r.id)}${r.kind === 'photo' ? '' : `<em>${clock(r.dur)}</em>`}</span>`;
-const row = (p, L) => `<button class="prow" data-act="${p ? 'person' : 'loose'}" data-id="${p?.id || ''}"${sel && p && !route && tab === 'shelf' ? ` aria-pressed="${sel.has(p.id)}"` : ''} style="--c:${p?.color || '#6d7196'}"><span class="av">${face(p, L)}</span><span class="nm"><b>${h(p ? p.name : 'Nieposortowane')}</b><small>${p?.me ? 'To ja, ' : ''}${total(L)}</small>${p && catsOf(p).length ? `<small class="cat">${catsOf(p).map(c => `<i style="--c:${c.color}"></i>${h(c.name)}`).join(' ')}</small>` : ''}</span><svg class="i go" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>${L.length > 1 ? `<span class="strip4">${byDate(L).slice(0, 4).map((r, i) => i === 3 && L.length > 4 ? mini(r).replace('</span>', `<strong>+${L.length - 3}</strong></span>`) : mini(r)).join('')}</span>` : ''}</button>`;
+const row = (p, L) => `<button class="prow" data-act="${p ? 'person' : 'loose'}" data-id="${p?.id || ''}"${sel && p && !route && tab === 'shelf' ? ` aria-pressed="${sel.has(p.id)}"` : ''} style="--c:${p?.color || '#6d7196'}"><span class="av">${p ? face(p, L) : ico('shelf')}</span><span class="nm"><b>${h(p ? p.name : 'Nieskategoryzowane')}</b><small>${p?.me ? 'To ja, ' : ''}${total(L)}</small>${p && catsOf(p).length ? `<small class="cat">${catsOf(p).map(c => `<i style="--c:${c.color}"></i>${h(c.name)}`).join(' ')}</small>` : ''}</span><svg class="i go" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>${L.length > 1 ? `<span class="strip4">${byDate(L).slice(0, 4).map((r, i) => i === 3 && L.length > 4 ? mini(r).replace('</span>', `<strong>+${L.length - 3}</strong></span>`) : mini(r)).join('')}</span>` : ''}</button>`;
 const mergeBar = () => sel ? `<div class="selbar"><b>Zaznaczone: ${sel.size}</b><button class="btn main" data-act="sel-cat"${sel.size ? '' : ' disabled'}>Do kategorii</button><button class="btn line" data-act="sel-merge"${sel.size > 1 ? '' : ' disabled'}>Scal</button></div>` : '';
 function mergeSel(to) { const L = [...sel].map(person).filter(p => p && p !== to); sel = null; closeSheet(); for (const p of L) mergePeople(p, to); render(); toast(`Scalono: ${to.name}.`); }
 /* ---------- kategorie osób ---------- */
@@ -334,9 +384,9 @@ function catSheet(L = []) {
 const flip = (L, id) => { const all = L.every(p => p.cats?.includes(id)); for (const p of L) p.cats = all ? p.cats.filter(x => x !== id) : [...new Set([...p.cats || [], id])]; save(); };
 function shelf() {
   top('Osoby', `${db.people.length > 1 ? selBtn() : ''}<button class="ib" data-act="new-person" aria-label="Dodaj osobę">${ico('plus')}</button><button class="ib" data-act="settings" aria-label="Ustawienia">${ico('gear')}</button>`);
-  if (!db.recs.length && !db.people.length) { view.innerHTML = `<div class="empty"><div class="tape big" style="--c:#ff6a4d"><span class="lab"><b>Pierwsza taśma</b></span><span class="win">${REEL}${REEL}</span></div><h2>Nie ma tu jeszcze nikogo</h2><p>Dodaj filmy, zdjęcia lub nagrania dźwięku. Apka znajdzie twarze i ułoży pliki według osób. Wszystko zostaje w tym telefonie.</p><button class="btn main" data-act="add">Dodaj pliki</button></div>`; return; }
-  const O = others().filter(inCat).map(p => ({ p, L: recsOf(p.id) })).sort((a, b) => !!a.p.tmp - !!b.p.tmp || b.L.length - a.L.length || byName(a.p, b.p)), mine = db.people.filter(p => p.me && inCat(p)), none = catF ? [] : db.recs.filter(r => loose(r) && !r.people.some(person)), ask = db.recs.flatMap(unknown).length, left = undone(), fresh1 = db.recs.filter(r => r.skip === 1 && scannable(r)), named1 = guessed(), auto1 = unnamed(true);
-  view.innerHTML = (fresh1.length ? `<button class="ask" data-act="scan-new">${ico('zoom')}<span><b>Wybierz, co przeskanować</b>Nowe: ${many(fresh1)}</span></button>` : '') + (named1.length ? `<button class="ask" data-act="names">${ico('who')}<span><b>Wybierz nazwy profili</b>Czekają: ${many(named1)}</span></button>` : '') + (auto1.length ? `<button class="ask" data-act="scan-auto">${ico('zoom')}<span><b>Znajdź nazwy profili</b>Osoby bez imienia: ${many(auto1)}</span></button>` : '') + (ask ? `<button class="ask" data-act="sort">${ico('face')}<span><b>Potwierdź osoby</b>Niepewne twarze: ${ask}</span></button>` : '') + (left.length ? `<div class="left"><b>Przerwane rozpoznawanie: ${many(left)}</b><div class="two"><button class="btn main" data-act="resume">Dokończ</button><button class="btn" data-act="resume-no">Pomiń</button></div></div>` : '') + catBar() + (catF && !O.length && !mine.length ? '<p class="soft">Nikogo tu jeszcze nie ma. Dotknij Wszyscy, potem Zaznacz, wybierz osoby i dodaj je do kategorii.</p>' : '') + O.map(o => row(o.p, o.L)).join('') + mine.map(p => row(p, recsOf(p.id))).join('') + (none.length ? row(null, none) : '') + (db.lock ? '' : '<button class="btn" data-act="pin-new">Zabezpiecz apkę PIN-em</button>') + mergeBar();
+  if (!db.recs.length && !db.people.length) { view.innerHTML = `<div class="empty"><div class="tape big" style="--c:#ff6a4d"><span class="lab"><b>Pierwsza taśma</b></span><span class="win">${REEL}${REEL}</span></div><h2>Nie ma tu jeszcze nikogo</h2><p>Dodaj filmy, zdjęcia lub nagrania dźwięku. Trafią do folderu Nieskategoryzowane, a stamtąd ułożysz je według osób: po twarzy albo po nazwie profilu. Wszystko zostaje w tym telefonie.</p><button class="btn main" data-act="add">Dodaj pliki</button></div>`; return; }
+  const O = others().filter(inCat).map(p => ({ p, L: recsOf(p.id) })).sort((a, b) => !!a.p.tmp - !!b.p.tmp || b.L.length - a.L.length || byName(a.p, b.p)), mine = db.people.filter(p => p.me && inCat(p)), none = inbox(), ask = db.recs.flatMap(unknown).length, left = undone(), named1 = guessed(), auto1 = unnamed(true);
+  view.innerHTML = (named1.length ? `<button class="ask" data-act="names">${ico('who')}<span><b>Wybierz nazwy profili</b>Czekają: ${many(named1)}</span></button>` : '') + (auto1.length ? `<button class="ask" data-act="scan-auto">${ico('zoom')}<span><b>Znajdź nazwy profili</b>Osoby bez imienia: ${many(auto1)}</span></button>` : '') + (ask ? `<button class="ask" data-act="sort">${ico('face')}<span><b>Potwierdź osoby</b>Niepewne twarze: ${ask}</span></button>` : '') + (left.length ? `<div class="left"><b>Przerwane rozpoznawanie: ${many(left)}</b><div class="two"><button class="btn main" data-act="resume">Dokończ</button><button class="btn" data-act="resume-no">Pomiń</button></div></div>` : '') + catBar() + (catF && !O.length && !mine.length ? '<p class="soft">Nikogo tu jeszcze nie ma. Dotknij Wszyscy, potem Zaznacz, wybierz osoby i dodaj je do kategorii.</p>' : '') + (catF ? '' : row(null, none)) + O.map(o => row(o.p, o.L)).join('') + mine.map(p => row(p, recsOf(p.id))).join('') + (db.lock ? '' : '<button class="btn" data-act="pin-new">Zabezpiecz apkę PIN-em</button>') + mergeBar();
 }
 const SORTS = { date: ['Najnowsze', (a, b) => b.date - a.date], old: ['Najstarsze', (a, b) => a.date - b.date], long: ['Najdłuższe', (a, b) => b.dur - a.dur], short: ['Najkrótsze', (a, b) => a.dur - b.dur], big: ['Największe pliki', (a, b) => b.size - a.size], added: ['Ostatnio dodane', (a, b) => b.added - a.added], name: ['Nazwa', (a, b) => a.name.localeCompare(b.name, 'pl', { numeric: true })] };
 const marked = (r, a) => sum(r.marks.filter(m => m.a === a), m => (m.e ?? m.s) - m.s);
@@ -385,7 +435,7 @@ function stats() {
 const KINDS = [['', 'Wszystko'], ['video', 'Filmy'], ['photo', 'Zdjęcia'], ['audio', 'Dźwięk']];
 let pk = '', sel = null;
 const selBtn = () => `<button class="txt" data-act="select" aria-pressed="${!!sel}">${sel ? 'Anuluj' : 'Zaznacz'}</button>`;
-const selBar = () => sel ? `<div class="selbar"><b>${sel.size}</b><button class="btn main" data-act="sel-person"${sel.size ? '' : ' disabled'}>Do osoby</button><button class="btn line" data-act="sel-scan"${sel.size ? '' : ' disabled'}>Skanuj</button><button class="btn red" data-act="sel-del"${sel.size ? '' : ' disabled'} aria-label="Usuń zaznaczone">${ico('bin')}</button></div>` : '';
+const selBar = () => sel && route?.v === 'inbox' ? `<div class="selbar in"><b>Zaznaczone: ${sel.size}</b>${[['main', 'in-names', 'Po nazwie'], ['main', 'in-faces', 'Po twarzy'], ['', 'sel-person', 'Do osoby']].map(([c, a, n]) => `<button class="btn ${c}" data-act="${a}"${sel.size ? '' : ' disabled'}>${n}</button>`).join('')}<button class="btn red" data-act="sel-del"${sel.size ? '' : ' disabled'} aria-label="Usuń zaznaczone">${ico('bin')}</button></div>` : sel ? `<div class="selbar"><b>${sel.size}</b><button class="btn main" data-act="sel-person"${sel.size ? '' : ' disabled'}>Do osoby</button><button class="btn line" data-act="sel-scan"${sel.size ? '' : ' disabled'}>Skanuj</button><button class="btn red" data-act="sel-del"${sel.size ? '' : ' disabled'} aria-label="Usuń zaznaczone">${ico('bin')}</button></div>` : '';
 function personView() {
   const p = person(route.id); if (!p) return back(); const all = byDate(recsOf(p.id)), has = KINDS.filter(([k]) => !k || all.some(r => r.kind === k)); if (!has.some(k => k[0] === pk)) pk = ''; const L = all.filter(r => !pk || r.kind === pk), vid = all.filter(r => r.dur);
   top(p.name, `${all.length ? selBtn() : ''}<button class="ib" data-act="edit-person" aria-label="Zmień dane osoby">${ico('gear')}</button>`);
@@ -396,6 +446,14 @@ function personView() {
   ${L.length ? `<div class="gal">${L.slice(0, more).map(r => `<button class="card" data-act="rec" data-id="${r.id}" aria-label="${h(r.name)}"${sel ? ` aria-pressed="${sel.has(r.id)}"` : ''}>${mini(r)}</button>`).join('')}</div>` : '<p class="soft">Nie ma jeszcze plików z tą osobą.</p>'}${L.length > more ? '<button class="btn" data-act="more">Pokaż więcej</button>' : ''}
   ${vid.length ? `<details class="st"><summary>Statystyki</summary><dl class="facts"><div><dt>Średnio</dt><dd>${long(avg(all))}</dd></div><div><dt>Najdłuższe</dt><dd>${long(Math.max(...all.map(r => r.dur)))}</dd></div><div><dt>Miejsce</dt><dd>${size(sum(all, r => r.gone ? 0 : r.size))}</dd></div></dl>${actRows(all).length ? bars(actRows(all), x => x) : ''}</details>` : ''}
   <button class="btn" data-act="add" data-to="${p.id}">Dodaj pliki tej osoby</button>${selBar()}`;
+}
+function inboxView() {
+  const L = inbox().sort((a, b) => b.added - a.added), W = guessed().filter(r => L.includes(r)), all = sel && L.length > 0 && L.every(r => sel.has(r.id)); if (sel) sel = new Set([...sel].filter(i => L.some(r => r.id === i)));
+  top('Nieskategoryzowane', sel ? selBtn() : '');
+  view.innerHTML = L.length ? `${W.length ? `<button class="ask" data-act="names">${ico('who')}<span><b>Wybierz nazwy profili</b>Niepewne: ${many(W)}</span></button>` : ''}
+  ${sel ? `<p class="soft">Zaznacz pliki i wybierz sposób. <b>Po nazwie</b> łączy pliki z tą samą nazwą profilu na ekranie, <b>Po twarzy</b> pliki z tą samą osobą.</p><button class="btn" data-act="sel-all">${all ? 'Odznacz wszystkie' : `Zaznacz wszystkie (${L.length})`}</button>` : `<p class="soft">${total(L)}. Te pliki nie mają jeszcze osoby.</p><button class="btn main" data-act="select">Zaznacz i skanuj</button>`}
+  <div class="gal">${L.slice(0, more).map(r => `<button class="card" data-act="rec" data-id="${r.id}" aria-label="${h(r.name)}"${sel ? ` aria-pressed="${sel.has(r.id)}"` : ''}>${mini(r)}</button>`).join('')}</div>${L.length > more ? '<button class="btn" data-act="more">Pokaż więcej</button>' : ''}${selBar()}`
+    : `<div class="empty">${ico('shelf')}<h2>Folder jest pusty</h2><p>Nowe pliki pojawią się tutaj po wgraniu.</p><button class="btn main" data-act="add">Dodaj pliki</button></div>`;
 }
 function sortView() {
   top('Potwierdź osoby'); const L = db.recs.flatMap(r => unknown(r).map(f => ({ r, f, g: guess(r, f) }))).sort((a, b) => !!b.g - !!a.g || b.f.n - a.f.n).slice(0, 40);
@@ -659,7 +717,7 @@ const safe = s => s.replace(/[\\/:*?"<>|]+/g, '-').slice(0, 80);
 async function settings() {
   const e = await navigator.storage.estimate?.().catch(() => null);
   openSheet('Ustawienia', `<h3>Blokada</h3><p class="soft">${db.lock ? 'Apka pyta o PIN przy każdym otwarciu.' : 'Bez PIN-u każdy, kto ma odblokowany telefon, otworzy apkę.'}</p>${db.lock ? `<div class="two"><button class="btn" data-act="pin-new">Zmień PIN</button><button class="btn" data-act="pin-off">Wyłącz</button></div>${window.PublicKeyCredential ? `<button class="btn" data-act="faceid">${db.lock.cred ? 'Wyłącz Face ID' : 'Otwieraj też przez Face ID'}</button>` : ''}` : '<button class="btn main" data-act="pin-new">Ustaw PIN</button>'}
-  <h3>Sortowanie</h3><label class="check"><input type="checkbox" id="s-faces"${db.set.faces ? ' checked' : ''}><span>Rozpoznawaj twarze po cięciu<small>Na nowych częściach i wyciągniętych zdjęciach. O wgrane pliki apka zapyta.</small></span></label><label class="check"><input type="checkbox" id="s-names"${db.set.names ? ' checked' : ''}><span>Szukaj nazwy profilu od razu po wgraniu<small>Bez pytania, na wszystkich nowych plikach. Działa w telefonie, za pierwszym razem apka dociąga 7 MB.</small></span></label><label>Jak nazywać nowe osoby<input id="s-prefix" value="${h(prefix())}" maxlength="20" autocomplete="off"></label><button class="btn" data-act="scan-auto">Szukaj nazw na dodanych plikach</button><button class="btn" data-act="acts">Lista czynności</button>
+  <h3>Sortowanie</h3><label class="check"><input type="checkbox" id="s-faces"${db.set.faces ? ' checked' : ''}><span>Rozpoznawaj twarze po cięciu<small>Na nowych częściach i wyciągniętych zdjęciach. Wgrane pliki czekają w folderze Nieskategoryzowane.</small></span></label><label class="check"><input type="checkbox" id="s-names"${db.set.names ? ' checked' : ''}><span>Szukaj nazwy profilu od razu po wgraniu<small>Bez pytania, na wszystkich nowych plikach. Działa w telefonie, za pierwszym razem apka dociąga 7 MB.</small></span></label><label>Jak nazywać nowe osoby<input id="s-prefix" value="${h(prefix())}" maxlength="20" autocomplete="off"></label><button class="btn" data-act="scan-auto">Szukaj nazw na dodanych plikach</button><button class="btn" data-act="acts">Lista czynności</button>
   <h3>Dodawanie</h3><button class="btn" data-act="hidden">Nie widać albumu Ukryte?</button>
   <h3>Kopia katalogu</h3><p class="soft">Kopia zawiera osoby, czynności i opisy, ale nie same nagrania. ${db.backup ? 'Ostatnia: ' + day(db.backup) + '.' : ''}</p><div class="two"><button class="btn" data-act="backup">Zapisz kopię</button><button class="btn" data-act="restore">Wczytaj</button></div>
   <p class="warn"><b>Usunięcie ikony apki kasuje wszystkie nagrania i zdjęcia.</b> Najważniejsze trzymaj też gdzie indziej.</p>
@@ -730,13 +788,16 @@ const A = {
   retry: d => retry(log.filter(l => l.id === d.id)), 'retry-all': () => retry(log.filter(l => l.again && l.state !== 'ok').reverse()), 'log-clear': () => { log.length = 0; tasksSync(); },
   // Plus od razu otwiera systemowy wybór z galerii, razem z albumem Ukryte
   add: d => { addTo = d.to || null; leaving = Date.now(); $('#pick').click(); }, hidden: hiddenSheet, paste: () => { const p = $('#paste'); p.focus(); let ok = false; try { ok = document.execCommand('paste'); } catch { } if (!ok && $('#paste')) toast('Przytrzymaj palec w ramce i wybierz Wklej.'); },
-  names: () => { sel = null; closeSheet(); go({ v: 'names' }); }, 'name-pick': d => { const r = rec(d.id), n = d.n, p = n && byProfile(n); if (p) return choose(r, n, p); profileSheet(r, n); }, 'name-none': d => { for (const r of nameGroups().find(g => g.L.some(r => r.id === d.id))?.L || []) delete r.names; save(); render(); }, 'name-put': d => { const n = $('#f-name [name=n]').value.trim(), p = person(d.id); choose(naming, n || p.name, p); },
-  'find-name': async () => { const r = rec(route.id), R = await nameJob(r); if (!R || !rec(r.id)) return; if (r.prof && !r.names) return toast(`To profil: ${person(r.prof)?.name}.`); if (!R.names.length) return toast('Nie widać tu nazwy profilu. Przypisz osobę ręcznie.'); if (free()) go({ v: 'names' }); else toast('Nazwy do wyboru czekają w zakładce Osoby.'); },
-  'scan-new': () => go({ v: 'scan', ids: db.recs.filter(r => r.skip === 1 && scannable(r)).map(r => r.id), on: new Set() }), 'sel-scan': () => { const L = [...sel].filter(i => scannable(rec(i))); if (!L.length) return toast('Nagrań dźwięku ani samych wpisów nie da się przeskanować.'); sel = null; go({ v: 'scan', ids: L, on: new Set(L) }); },
+  names: () => { sel = null; closeSheet(); const n = autoNames(); if (n) toast(`Przypisane automatycznie: ${pl(n, 'plik', 'pliki', 'plików')}.`); if (guessed().length) go({ v: 'names' }); else render(); },
+  'name-not': d => { db.set.not = [...new Set([...db.set.not || [], d.n])]; for (const r of guessed()) { r.names = r.names.filter(n => !sameName(n, d.n)); if (!r.names.length) delete r.names; } autoNames(); save(); closeSheet(); render(); }, 'name-pick': d => { const r = rec(d.id), n = d.n, p = n && byProfile(n); if (p) return choose(r, n, p); profileSheet(r, n); }, 'name-none': d => { for (const r of nameGroups().find(g => g.L.some(r => r.id === d.id))?.L || []) delete r.names; save(); render(); }, 'name-put': d => { const n = $('#f-name [name=n]').value.trim(), p = person(d.id); choose(naming, n || p.name, p); },
+  'find-name': async () => { const r = rec(route.id), R = await nameJob(r); if (!R || !rec(r.id)) return; if (autoNames()) soft(true); if (r.prof && !r.names) return toast(`To profil: ${person(r.prof)?.name}.`); if (!R.names.length) return toast('Nie widać tu nazwy profilu. Przypisz osobę ręcznie.'); if (free()) go({ v: 'names' }); else toast('Nazwy do wyboru czekają w zakładce Osoby.'); },
+  'in-names': () => inScan(true), 'in-faces': () => inScan(false), 'sel-all': () => { const L = inbox(); sel = new Set(L.every(r => sel.has(r.id)) ? [] : L.map(r => r.id)); const y = scrollY; render(); scrollTo(0, y); },
+  'to-inbox': () => { const L = picking.recs; picking = null; sel = null; closeSheet(); toInbox(L); render(); toast(`W folderze Nieskategoryzowane: ${many(L)}.`); },
+  'sel-scan': () => { const L = [...sel].filter(i => scannable(rec(i))); if (!L.length) return toast('Nagrań dźwięku ani samych wpisów nie da się przeskanować.'); sel = null; go({ v: 'scan', ids: L, on: new Set(L) }); },
   'scan-auto': d => scanAuto(d.id && person(d.id)), 'scan-group': d => { const Q = scanGroups(route.ids.map(rec).filter(scannable)).find(([p]) => p.id === d.id)?.[1] || [], all = Q.every(r => route.on.has(r.id)); for (const r of Q) all ? route.on.delete(r.id) : route.on.add(r.id); const y = scrollY; render(); scrollTo(0, y); },
-  'scan-tap': d => { route.on.has(d.id) ? route.on.delete(d.id) : route.on.add(d.id); const y = scrollY; render(); scrollTo(0, y); }, 'scan-all': () => { route.on = new Set(route.on.size === route.ids.filter(i => scannable(rec(i))).length ? [] : route.ids); const y = scrollY; render(); scrollTo(0, y); }, 'scan-no': () => { for (const i of route.ids) { const r = rec(i); if (r?.skip === 1) r.skip = 2; if (r && route.auto) r.named = true; } save(); back(); }, 'scan-names': () => scanGo(true), 'scan-faces': () => scanGo(false),
+  'scan-tap': d => { route.on.has(d.id) ? route.on.delete(d.id) : route.on.add(d.id); const y = scrollY; render(); scrollTo(0, y); }, 'scan-all': () => { route.on = new Set(route.on.size === route.ids.filter(i => scannable(rec(i))).length ? [] : route.ids); const y = scrollY; render(); scrollTo(0, y); }, 'scan-no': () => { for (const i of route.ids) { const r = rec(i); if (r?.skip === 1) r.skip = 2; if (r && route.auto) r.named = 2; } save(); back(); }, 'scan-names': () => scanGo(true), 'scan-faces': () => scanGo(false),
   settings, sort: () => { sel = null; closeSheet(); go({ v: 'sort' }); }, person: (d, e) => { if (sel && !route && tab === 'shelf' && !sheet.open) { sel.has(d.id) ? sel.delete(d.id) : sel.add(d.id); e.setAttribute('aria-pressed', sel.has(d.id)); $('.selbar')?.remove(); view.insertAdjacentHTML('beforeend', mergeBar()); return; } closeSheet(); more = 60; go({ v: 'person', id: d.id }); }, select: () => { sel = sel ? null : new Set(); const y = scrollY; render(); scrollTo(0, y); }, pkind: d => { pk = d.v; more = 60; render(); },
-  'sel-person': () => { const from = route?.v === 'person' ? route.id : null; picking = { recs: [...sel].map(rec).filter(Boolean), from }; openSheet('Do kogo przenieść?', peopleChips(p => p.id !== from) + newPersonForm()); },
+  'sel-person': () => { const from = route?.v === 'person' ? route.id : null; picking = { recs: [...sel].map(rec).filter(Boolean), from }; openSheet('Do kogo przenieść?', peopleChips(p => p.id !== from) + newPersonForm() + (route?.v === 'inbox' ? '' : '<button class="btn" data-act="to-inbox">Do folderu Nieskategoryzowane</button>')); },
   'sel-del': () => { const L = [...sel].map(rec).filter(Boolean); confirmSheet('Usunąć zaznaczone?', `${many(L)} zniknie z apki na zawsze. Oryginały w galerii zostają.`, 'Usuń', async () => { sel = null; for (const r of L) await removeRec(r); prune(); await save(); render(); }); },
   'name-person': () => { const p = person(route.id); openSheet('Kto to jest?', `<div class="center" style="--c:${p.color}">${face(p)}</div>${newPersonForm(p)}`); },
   cats: () => catSheet(), 'cat-f': d => { catF = d.v; if (sel) sel = new Set(); const x = $('#cats').scrollLeft; render(); $('#cats').scrollLeft = x; }, 'sel-cat': () => catSheet([...sel].map(person).filter(Boolean)), 'cat-new': () => catSheet([person(route.id)]),
@@ -744,7 +805,7 @@ const A = {
   'cat-done': () => { sel = null; closeSheet(); render(); }, 'cat-del': d => { const c = cat(d.id), n = db.people.filter(p => p.cats?.includes(c.id)).length, f = () => { db.cats = db.cats.filter(x => x !== c); for (const p of db.people) if (p.cats) p.cats = p.cats.filter(x => x !== c.id); save(); render(); catSheet(); }; n ? confirmSheet('Usunąć kategorię?', `Osoby i ich pliki zostają, zniknie tylko kategoria „${c.name}”.`, 'Usuń', f) : f(); },
   'join-person': () => { const p = person(route.id); openSheet('Do kogo dodać?', `<p class="soft">Wszystko z pozycji ${h(p.name)} przejdzie do wybranej osoby.</p>${[...db.people].filter(q => q !== p).sort((a, b) => !!a.tmp - !!b.tmp || byName(a, b)).map(q => row(q, recsOf(q.id)).replace('data-act="person"', 'data-act="merge"')).join('')}`); },
   'sel-merge': () => { const L = [...sel].map(person).filter(Boolean); openSheet('Która nazwa zostaje?', `<p class="soft">Zaznaczone pozycje staną się jedną osobą.</p>${peopleChips(p => L.includes(p), 'merge-into')}<form id="f-merge"><label>Albo nowe imię<input name="n" autocomplete="off" required maxlength="40"></label><button class="btn main">Scal</button></form>`); }, 'merge-into': d => mergeSel(person(d.id)), merge: d => { const p = person(route.id), q = person(d.id); closeSheet(); mergePeople(p, q); back(); toast(`Dodano do: ${q.name}.`); },
-  rec: (d, e) => { if (sel) { sel.has(d.id) ? sel.delete(d.id) : sel.add(d.id); e.setAttribute('aria-pressed', sel.has(d.id)); $('.selbar')?.remove(); view.insertAdjacentHTML('beforeend', selBar()); return; } go({ v: 'rec', id: d.id, ids: $$('.card', view).map(c => c.dataset.id) }); }, loose: () => { sel = null; closeSheet(); trail = []; route = null; filt = { ...filt, q: '', a: [], p: '-', kind: '', fav: false }; tab = 'list'; render(); scrollTo(0, 0); },
+  rec: (d, e) => { if (sel) { sel.has(d.id) ? sel.delete(d.id) : sel.add(d.id); e.setAttribute('aria-pressed', sel.has(d.id)); $('.selbar')?.remove(); view.insertAdjacentHTML('beforeend', selBar()); return; } go({ v: 'rec', id: d.id, ids: $$('.card', view).map(c => c.dataset.id) }); }, loose: () => { sel = null; closeSheet(); more = 60; if (route?.v !== 'inbox') go({ v: 'inbox' }); else render(); },
   kind: d => { filt.kind = d.v; more = 60; render(); }, step: d => { const i = route.ids.indexOf(route.id) + +d.v; if (route.ids[i]) { route = { ...route, id: route.ids[i] }; render(); } },
   act: d => { trail = []; route = null; filt = { q: '', p: '', a: [d.id], kind: '', fav: false }; tab = 'list'; render(); scrollTo(0, 0); }, stat: d => { statBy = d.v; const y = scrollY; render(); scrollTo(0, y); },
   'f-a': (d, e) => { filt.a = filt.a.includes(d.id) ? filt.a.filter(x => x !== d.id) : [...filt.a, d.id]; e.setAttribute('aria-pressed', filt.a.includes(d.id)); more = 60; listBody(); }, 'fav-only': () => { filt.fav = !filt.fav; render(); }, clear: () => { filt = { q: '', p: '', a: [], kind: '', fav: false }; render(); }, more: () => { more += 60; if (route) { const y = scrollY; render(); scrollTo(0, y); } else listBody(); },
