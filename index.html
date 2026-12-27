@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- connect-src 'self': przeglądarka sama blokuje wysłanie czegokolwiek poza tę stronę -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob: 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src blob:; connect-src 'self' data: blob:; manifest-src 'self'; worker-src 'self' blob:; base-uri 'none'; form-action 'none'">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="format-detection" content="telephone=no">
+<meta name="theme-color" content="#191b2c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Szpula">
+<title>Szpula</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="ikona-180.png">
+<link rel="icon" href="ikona-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+<header id="top"></header>
+<main id="view"></main>
+<div id="job" hidden></div>
+<nav id="tabs" aria-label="Główna nawigacja"></nav>
+</div>
+<dialog id="sheet"></dialog>
+<div id="lock" hidden></div>
+<div id="toast" role="status" aria-live="polite" popover="manual"></div>
+<input id="pick" type="file" accept="video/*,image/*,audio/*,.mp4,.m4v,.mov,.mkv,.webm,.ts,.m4a,.mp3,.wav,.aac,.flac,.ogg" multiple hidden>
+<input id="load" type="file" accept=".json,application/json" hidden>
+<script type="module" src="app.js"></script>
+</body>
+</html>

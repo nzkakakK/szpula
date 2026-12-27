@@ -1,0 +1,459 @@
+import { get, set, del, picUrl, putPic, delPic, copyFile, removeFile, listFiles, readFile, print, TYPES } from './store.js';
+import { probe, thumbs, findParts, convert, FORMATS, PHOTO, convertPhoto, drawn, jpeg } from './media.js';
+import { scan, rank, sure, MAYBE, peopleAt, differ } from './faces.js';
+
+export const VERSION = 1;
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const view = $('#view'), sheet = $('#sheet');
+const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const low = s => String(s).toLowerCase().replace(/ł/g, 'l').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const pl = (n, a, b, c) => n + ' ' + (n === 1 ? a : n % 10 > 1 && n % 10 < 5 && (n % 100 < 10 || n % 100 > 20) ? b : c);
+const nag = n => pl(n, 'nagranie', 'nagrania', 'nagrań');
+const fot = n => pl(n, 'zdjęcie', 'zdjęcia', 'zdjęć');
+// „12 nagrań, 5 zdjęć”
+const many = L => { const f = L.filter(r => r.kind === 'photo').length, n = L.length - f; return f ? n ? `${nag(n)}, ${fot(f)}` : fot(f) : nag(n); };
+const avg = L => { const F = L.filter(r => r.kind !== 'photo'); return F.length ? sum(F, r => r.dur) / F.length : 0; };
+const clock = s => { s = Math.max(0, Math.round(s)); const H = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, '0'); return H ? `${H}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
+const long = s => { s = Math.round(s); if (s < 60) return s + ' s'; const m = Math.round(s / 60); return m < 60 ? m + ' min' : `${Math.floor(m / 60)} h${m % 60 ? ' ' + m % 60 + ' min' : ''}`; };
+const size = b => b >= 1e9 ? (b / 1e9).toFixed(1).replace('.', ',') + ' GB' : Math.max(b ? 1 : 0, Math.round(b / 1e6)) + ' MB';
+const day = t => new Date(t).toLocaleDateString('pl-PL', { day: 'numeric', month: 'short', year: 'numeric' });
+const iso = t => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const sum = (L, f) => L.reduce((a, x) => a + f(x), 0);
+const COLORS = ['#ff6a4d', '#7cc7e8', '#ffd66b', '#94dba9', '#c9b3f5', '#ffa3c2', '#5fd0c5', '#f2a65a'];
+const P = { plus: 'M12 5v14M5 12h14', back: 'M15 5l-7 7 7 7', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5', shelf: 'M4 5h16v5H4zM4 14h16v5H4z', film: 'M4 5h16v14H4zM10 9l5 3-5 3z', bars: 'M5 20v-7M12 20V4M19 20v-11', heart: 'M12 20C5 15 3 11.500 4.500 8 6 5 10 5 12 8.500 14 5 18 5 19.500 8 21 11.500 19 15 12 20z', cut: 'M7 7l12 11M7 17L19 6M8 6a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0zM8 18a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0z', swap: 'M5 8h13l-3-3M19 16H6l3 3', out: 'M12 15V4M8 7.500L12 4l4 3.500M5 13v7h14v-7', face: 'M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M9 10v1M15 10v1M9 15c2 1.500 4 1.500 6 0', bin: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13', x: 'M6 6l12 12M18 6L6 18', play: 'M8 5l11 7-11 7z', down: 'M6 9l6 6 6-6' };
+const ico = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`;
+
+const EMPTY = { recs: [], people: [], acts: [], set: { faces: true }, lock: null, backup: null };
+let db = EMPTY, tab = 'shelf', route = null, trail = [], cut = null, media = null;
+let filt = { q: '', p: '', a: [], kind: '', fav: false }, sort = 'date', group = '', more = 60, statBy = 'dur', markMode = false;
+const save = () => set('db', db).catch(e => { console.error(e); toast('Nie udało się zapisać zmian. Sprawdź wolne miejsce.'); });
+const rec = i => db.recs.find(r => r.id === i), person = i => db.people.find(p => p.id === i), act = i => db.acts.find(a => a.id === i);
+const actsOf = r => [...new Set([...r.acts, ...r.marks.map(m => m.a)])];
+const recsOf = p => db.recs.filter(r => r.people.includes(p));
+const others = () => db.people.filter(p => !p.me);
+const byName = (a, b) => a.name.localeCompare(b.name, 'pl');
+const names = r => r.people.map(person).filter(p => p && !p.me).map(p => p.name).join(', ');
+const unknown = r => (r.faces || []).filter(f => !f.p);
+const loose = r => !r.people.some(i => person(i) && !person(i).me);
+
+let tt; function toast(s) { const t = $('#toast'); t.textContent = s; try { t.hidePopover(); t.showPopover(); } catch { } clearTimeout(tt); tt = setTimeout(() => { try { t.hidePopover(); } catch { } }, 4500); }
+async function hydrate(root = document) { for (const i of $$('img[data-pic]', root)) { const u = await picUrl(i.dataset.pic).catch(() => null); if (u) i.src = u; i.removeAttribute('data-pic'); } }
+const img = (k, alt = '') => `<img data-pic="${h(k)}" alt="${h(alt)}">`;
+
+/* ---------- kolejka zadań ---------- */
+const jobs = []; let busy = null, wake = null;
+function job(name, run) { return new Promise(ok => { jobs.push({ name, run, ok }); if (!busy) next(); }); }
+async function next() {
+  const j = busy = jobs.shift();
+  if (!j) { $('#job').hidden = true; wake?.release().catch(() => {}); wake = null; if (stale) refresh(); return; }
+  if (!wake) wake = await navigator.wakeLock?.request('screen').catch(() => null);
+  j.stop = new AbortController(); progress(0); let r = null;
+  try { r = await j.run(progress, j.stop.signal); }
+  catch (e) { if (e.name !== 'AbortError') { console.error(e); toast(j.name + ': ' + why(e)); } }
+  j.ok(r); next();
+}
+const why = e => e.plain ? e.message + '.' : e.name === 'QuotaExceededError' ? 'za mało miejsca w telefonie.' : e.message === 'media' ? 'tego formatu telefon nie odczytuje.' : 'coś poszło nie tak. Spróbuj jeszcze raz.';
+function progress(p) {
+  const e = $('#job'); if (!busy) return; e.hidden = false; const t = busy.name + (jobs.length ? `, w kolejce ${jobs.length}` : '');
+  if (!e.firstChild) e.innerHTML = `<div><b></b><span></span></div><button data-act="stop" aria-label="Przerwij">${ico('x')}</button><i></i>`;
+  $('b', e).textContent = t; $('span', e).textContent = Math.round(p * 100) + '%'; $('i', e).style.width = p * 100 + '%';
+}
+
+/* ---------- wgrywanie i sortowanie ---------- */
+const words = s => ' ' + low(s).replace(/\.[a-z0-9]+$/, '').replace(/[^a-z0-9]+/g, ' ') + ' ';
+const named = (file, n) => { const w = words(n); return w.trim().length > 1 && words(file).includes(w); };
+async function importFiles(files, to) {
+  let same = 0, bad = 0, left = files.length; const got = []; navigator.storage.persist?.();
+  const est = await navigator.storage.estimate?.().catch(() => null), need = sum(files, f => f.size);
+  if (est?.quota && est.quota - est.usage < need) toast(`Pliki mają ${size(need)}, a apka może zająć jeszcze ${size(est.quota - est.usage)}. Część może się nie zmieścić.`);
+  for (const f of files) job('Wgrywam ' + f.name, async (p, sig) => {
+    const key = await print(f), twin = db.recs.find(r => r.key === key);
+    if (twin && !twin.gone) { same++; return; }
+    const r = await add(f, { key, twin, name: f.name.replace(/\.[^.]+$/, ''), people: to ? [to] : [] }, p, sig); got.push(r); return r;
+  }).then(r => {
+    if (r === null) bad++;
+    if (--left) return; const done = got.length; if (done && got.some(r => waits.has(r.id))) { toast(`Wgrano: ${done}. Teraz rozpoznaję osoby.`); Promise.all(got.map(r => waits.get(r.id))).then(() => report(got)); return; }
+    if (done > 1 && !to) return report(got); const s = [done && 'Wgrano: ' + done, same && 'już były: ' + same, bad && 'pominięto: ' + bad].filter(Boolean).join(', '); if (done || same) toast(s + '.');
+  });
+}
+// Podsumowanie po wgraniu: ile plików trafiło do której osoby
+const waits = new Map();
+function report(L) {
+  L = L.filter(r => db.recs.includes(r)); if (!L.length) return;
+  const R = others().map(p => [p, L.filter(r => r.people.includes(p.id))]).filter(x => x[1].length).sort((a, b) => b[1].length - a[1].length), U = L.filter(r => unknown(r).length), N = L.filter(r => loose(r) && !unknown(r).length);
+  if (sheet.open || !lock.hidden || route?.v === 'cut' || media && !media.paused) return toast(`Posortowano. Przypisane: ${L.filter(r => !loose(r)).length}, do podpisania: ${U.length}.`);
+  openSheet('Posortowane', `<div class="stack">${R.map(([p, Q]) => `<button class="tape" data-act="person" data-id="${p.id}" style="--c:${p.color}"><span class="lab">${p.pic ? img(p.pic) : ''}<b>${h(p.name)}</b></span><span class="tim"><b>+${Q.length}</b></span></button>`).join('')}</div>${U.length ? `<p>Z twarzą do podpisania: ${many(U)}.</p><button class="btn main" data-act="sort">Podpisz twarze</button>` : ''}${N.length ? `<p>Bez rozpoznanej twarzy: ${many(N)}. Przypisz je ręcznie.</p><button class="btn" data-act="loose">Pokaż nieprzypisane</button>` : ''}${U.length ? '' : '<button class="btn main" data-act="close">Gotowe</button>'}`);
+}
+async function add(file, o, p, sig, move) {
+  const info = await probe(file), id = o.twin?.id || uid(), ext = (file.name.match(/\.([a-z0-9]+)$/i)?.[1] || ({ video: 'mp4', photo: 'jpg' })[info.kind] || 'm4a').toLowerCase(), name = `${id}-${uid()}.${ext}`;
+  if (move) return register(file, move, info, ext, id, o);
+  await copyFile(name, file, { onProgress: x => p(x * .9), signal: sig });
+  return register(file, name, info, ext, id, o);
+}
+async function register(file, stored, info, ext, id, o) {
+  const r = o.twin || { id, name: o.name, date: o.date || info.date || file.lastModified || Date.now(), added: Date.now(), people: [], acts: [], marks: [], faces: [], no: [], fav: false, note: '' };
+  Object.assign(r, { file: stored, ext, size: file.size, dur: info.dur || 0, kind: info.kind, w: info.w, h: info.h, vc: info.vc, ac: info.ac, key: o.key || await print(file), gone: false });
+  if (!o.twin) {
+    r.people = [...(o.people || [])]; r.acts = [...(o.acts || [])]; r.marks = o.marks || [];
+    if (!r.people.length) r.people = db.people.filter(q => [q.name, ...q.alias || []].some(n => named(file.name, n))).map(q => q.id);
+    for (const a of db.acts) if (named(file.name, a.name) && !r.acts.includes(a.id)) r.acts.push(a.id);
+    db.recs.push(r);
+  }
+  if (r.kind === 'video') try { const [b] = await thumbs(file, [Math.min(r.dur * .2, 20)]); if (b) await putPic(r.id, b); } catch (e) { console.warn(e); }
+  if (r.kind === 'photo') await putPic(r.id, await jpeg(await drawn(file, 480)));
+  await save(); soft();
+  if (r.kind !== 'audio' && db.set.faces && !o.nofaces && !r.faces.length) waits.set(r.id, faceJob(r).then(() => waits.delete(r.id)));
+  return r;
+}
+function faceJob(r, loud) {
+  return job('Szukam twarzy: ' + r.name, async (p, sig) => {
+    const G = await scan(await readFile(r), r.dur, p, sig, r.kind === 'photo'); if (!rec(r.id)) return;
+    for (const f of r.faces) await delPic(f.pic);
+    r.faces = []; r.auto = [];
+    for (const g of G) { const pic = 'f' + uid(); await putPic(pic, await new Promise(k => g.canvas.toBlob(k, 'image/jpeg', .85))); r.faces.push({ d: g.d, n: g.n, pic, p: null, apart: g.apart }); }
+    assign(r); await save(); soft(true);
+    if (loud) toast(G.length ? 'Znalezione twarze: ' + G.length + '.' : 'Nie widać tu wyraźnie żadnej twarzy. Przypisz osobę ręcznie.');
+  });
+}
+function assign(r) {
+  let n = 0; const can = f => db.people.filter(q => !r.no.includes(q.id) && !f.not?.includes(q.id) && !(f.apart || []).some(i => r.faces[i]?.p === q.id));
+  // Od najpewniejszego dopasowania; jedna osoba nie może być dwiema twarzami z tej samej klatki
+  for (;;) { const [b] = unknown(r).map(f => ({ f, s: sure(rank(f, can(f))) })).filter(x => x.s).sort((x, y) => x.s.m - y.s.m); if (!b) break; const f = b.f, p = b.s.p; { f.p = p.id; if (!r.people.includes(p.id)) { r.people.push(p.id); r.auto = [...new Set([...r.auto || [], p.id])]; n++; } } }
+  return n;
+}
+const guess = (r, f) => { const g = rank(f, db.people.filter(q => !f.not?.includes(q.id) && !r.no.includes(q.id)))[0]; return g && g.m < MAYBE ? g.p : null; };
+function learn(r, f, p) {
+  f.p = p.id; p.faces = [...p.faces || [], ...f.d].slice(-80); p.pic ||= f.pic; r.no = r.no.filter(x => x !== p.id);
+  if (!r.people.includes(p.id)) r.people.push(p.id);
+  const n = sum(db.recs, assign); save(); if (n) toast(`${p.name}: rozpoznano też w innych nagraniach (${n}).`);
+}
+const addPerson = (name, o = {}) => { const p = { id: uid(), name: name.trim(), alias: [], faces: [], color: COLORS[db.people.length % COLORS.length], ...o }; db.people.push(p); for (const r of db.recs) if (!r.people.length && named(r.name, p.name)) r.people.push(p.id); save(); return p; };
+const addAct = name => { name = name.trim().replace(/\s+/g, ' '); if (!name) return; const old = db.acts.find(a => low(a.name) === low(name)); if (old) return old; const a = { id: uid(), name, color: COLORS[db.acts.length % COLORS.length] }; db.acts.push(a); return a; };
+async function removeRec(r) { db.recs = db.recs.filter(x => x !== r); await save(); if (!r.gone) await removeFile(r.file).catch(console.warn); await delPic(r.id); for (const f of r.faces) if (!db.people.some(p => p.pic === f.pic)) await delPic(f.pic); }
+
+/* ---------- ekrany ---------- */
+const TABS = [['shelf', 'Półka', 'shelf'], ['list', 'Zbiór', 'film'], ['stats', 'Statystyki', 'bars']];
+function go(r) { trail.push({ route, y: scrollY }); route = r; render(); scrollTo(0, 0); }
+function back() { const t = trail.pop() || { route: null, y: 0 }; route = t.route; cut = null; render(); scrollTo(0, t.y); }
+function top(title, extra = '') { $('#top').innerHTML = (route ? `<button class="ib" data-act="back" aria-label="Wróć">${ico('back')}</button>` : '') + `<h1>${h(title)}</h1>${extra}`; }
+function render() {
+  if (media) { media.pause(); URL.revokeObjectURL(media.src); media = null; }
+  $('#tabs').innerHTML = TABS.map(([k, n, i]) => `<button data-act="tab" data-v="${k}" aria-current="${!route && tab === k}">${ico(i)}<span>${n}</span></button>`).join('') + `<button class="add" data-act="add">${ico('plus')}<span>Dodaj</span></button>`;
+  const v = route?.v || tab; view.className = v;
+  ({ shelf, list, stats, rec: recView, person: personView, cut: cutView, sort: sortView })[v](); hydrate(view);
+}
+// Odświeżenie po zadaniu w tle: nie przerywa odtwarzania ani pisania
+function soft(faces) { if (route?.v === 'rec') { if (faces) recParts(); return; } if (route?.v === 'cut' || view.contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return; const y = scrollY; render(); scrollTo(0, y); }
+
+const REEL = `<svg class="reel" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="19"/><path d="M20 4v7M20 29v7M6.200 12l6 3.500M27.800 24.500l6 3.500M6.200 28l6-3.500M27.800 15.500l6-3.500"/><circle class="hub" cx="20" cy="20" r="6"/></svg>`;
+const tim = L => { const d = sum(L, r => r.dur), f = L.filter(r => r.kind === 'photo').length, n = L.length - f; return `<span class="tim">${d ? `<b>${long(d)}</b><span>${nag(n)}</span>${f ? `<span>${fot(f)}</span>` : ''}` : `<b>${many(L)}</b>`}</span>`; };
+function tape(p, L, max) {
+  const d = sum(L, r => r.dur), w = d ? 16 + 84 * d / (max || 1) : 0;
+  return `<button class="tape" data-act="person" data-id="${p.id}" style="--c:${p.color}"><span class="lab">${p.pic ? img(p.pic) : ''}<b>${h(p.name)}</b></span><span class="win"><i style="width:${w}%"></i></span>${tim(L)}</button>`;
+}
+function shelf() {
+  top('Szpula', `<button class="ib" data-act="settings" aria-label="Ustawienia">${ico('gear')}</button>`);
+  if (!db.recs.length && !db.people.length) { view.innerHTML = `<div class="empty"><div class="tape big" style="--c:#ff6a4d"><span class="lab"><b>Pierwsza taśma</b></span><span class="win">${REEL}${REEL}</span></div><h2>Półka jest pusta</h2><p>Dodaj filmy, zdjęcia lub nagrania dźwięku. Apka znajdzie twarze i ułoży pliki według osób. Wszystko zostaje w tym telefonie.</p><button class="btn main" data-act="add">Dodaj pliki</button><button class="btn" data-act="hidden">Mam je w albumie Ukryte</button></div>`; return; }
+  const O = others().map(p => ({ p, L: recsOf(p.id) })).sort((a, b) => sum(b.L, r => r.dur) - sum(a.L, r => r.dur)), max = Math.max(1, ...O.map(o => sum(o.L, r => r.dur))), none = db.recs.filter(loose), ask = db.recs.filter(r => unknown(r).length).length;
+  view.innerHTML = (ask ? `<button class="ask" data-act="sort">${ico('face')}<span><b>Kto to jest?</b>Nieznane twarze do podpisania: ${ask}</span></button>` : '') +
+    `<div class="stack">${O.map(o => tape(o.p, o.L, max)).join('')}${none.length ? `<button class="tape blank" data-act="loose"><span class="lab"><b>Bez osoby</b></span><span class="win"></span>${tim(none)}</button>` : ''}</div>
+    ${db.lock || !db.recs.length ? '' : '<button class="btn main" data-act="pin-new">Zabezpiecz apkę PIN-em</button>'}<button class="btn" data-act="new-person">Dodaj osobę</button>${db.acts.length ? '' : `<button class="btn" data-act="acts">Ułóż listę czynności</button>`}`;
+}
+const SORTS = { date: ['Najnowsze', (a, b) => b.date - a.date], old: ['Najstarsze', (a, b) => a.date - b.date], long: ['Najdłuższe', (a, b) => b.dur - a.dur], short: ['Najkrótsze', (a, b) => a.dur - b.dur], big: ['Największe pliki', (a, b) => b.size - a.size], added: ['Ostatnio dodane', (a, b) => b.added - a.added], name: ['Nazwa', (a, b) => a.name.localeCompare(b.name, 'pl', { numeric: true })] };
+const marked = (r, a) => sum(r.marks.filter(m => m.a === a), m => (m.e ?? m.s) - m.s);
+const card = r => `<button class="card" data-act="rec" data-id="${r.id}"><span class="pic">${r.kind === 'audio' ? REEL : img(r.id)}${r.kind === 'photo' ? '' : `<em>${clock(r.dur)}</em>`}${r.fav ? `<u>${ico('heart')}</u>` : ''}${r.gone ? '<s>sam wpis</s>' : ''}</span><b>${h(names(r) || 'Bez osoby')}</b><small>${h(actsOf(r).map(a => act(a)?.name).filter(Boolean).join(', ') || r.name)}</small></button>`;
+function found() {
+  const q = low(filt.q).trim();
+  let L = db.recs.filter(r => (!filt.p || (filt.p === '-' ? loose(r) : r.people.includes(filt.p))) && filt.a.every(a => actsOf(r).includes(a)) && (!filt.kind || r.kind === filt.kind) && (!filt.fav || r.fav) && (!q || low([r.name, r.note, names(r), ...actsOf(r).map(a => act(a)?.name)].join(' ')).includes(q))).sort(SORTS[sort][1]);
+  // Przy jednej wybranej czynności najpierw nagrania, na których trwa najdłużej
+  if (filt.a.length === 1 && sort === 'long') L.sort((a, b) => marked(b, filt.a[0]) - marked(a, filt.a[0]) || b.dur - a.dur);
+  return L;
+}
+function groups(L) {
+  if (group === 'p') return [...others().sort(byName).map(p => [p.name, L.filter(r => r.people.includes(p.id))]), ['Bez osoby', L.filter(loose)]];
+  if (group === 'a') return [...[...db.acts].sort(byName).map(a => [a.name, L.filter(r => actsOf(r).includes(a.id))]), ['Bez czynności', L.filter(r => !actsOf(r).length)]];
+  if (group === 'm') { const M = new Map(); for (const r of L) { const k = new Date(r.date).toLocaleDateString('pl-PL', { month: 'long', year: 'numeric' }); M.set(k, [...M.get(k) || [], r]); } return [...M]; }
+  return [['', L]];
+}
+const opts = (O, v) => O.map(([k, n]) => `<option value="${h(k)}"${k === v ? ' selected' : ''}>${h(n)}</option>`).join('');
+function list() {
+  top('Zbiór', `<button class="ib${filt.fav ? ' on' : ''}" data-act="fav-only" aria-pressed="${filt.fav}" aria-label="Tylko ulubione">${ico('heart')}</button>`);
+  view.innerHTML = `<input id="q" type="search" placeholder="Szukaj" aria-label="Szukaj" value="${h(filt.q)}"><div class="sel"><label>Osoba<select id="f-p">${opts([['', 'Wszystkie'], ...others().sort(byName).map(p => [p.id, p.name]), ['-', 'Bez osoby']], filt.p)}</select></label><label>Kolejność<select id="f-s">${opts(Object.entries(SORTS).map(([k, v]) => [k, v[0]]), sort)}</select></label><label>Podział<select id="f-g">${opts([['', 'Brak'], ['a', 'Czynności'], ['p', 'Osoby'], ['m', 'Miesiące']], group)}</select></label></div>
+  <div class="seg kinds">${[['', 'Wszystko'], ['video', 'Filmy'], ['photo', 'Zdjęcia'], ['audio', 'Dźwięk']].map(([k, n]) => `<button data-act="kind" data-v="${k}" aria-pressed="${filt.kind === k}">${n}</button>`).join('')}</div>
+  ${db.acts.length ? `<div class="chips scroll">${[...db.acts].sort(byName).map(a => `<button data-act="f-a" data-id="${a.id}" aria-pressed="${filt.a.includes(a.id)}" style="--c:${a.color}">${h(a.name)}</button>`).join('')}</div>` : ''}<div id="found"></div>`;
+  listBody();
+}
+function listBody() {
+  const L = found(), G = groups(L).filter(g => g[1].length); let left = more;
+  $('#found').innerHTML = `<p class="soft">${many(L)}${sum(L, r => r.dur) ? ', razem ' + long(sum(L, r => r.dur)) : ''}</p>` + G.map(([n, R]) => { const S = R.slice(0, Math.max(0, left)); left -= S.length; return S.length ? `${n ? `<h2>${h(n)} <small>${many(R)}</small></h2>` : ''}<div class="grid">${S.map(card).join('')}</div>` : ''; }).join('') + (left < 0 || sum(G, g => g[1].length) > more ? `<button class="btn" data-act="more">Pokaż więcej</button>` : '') + (db.recs.length ? L.length ? '' : `<button class="btn" data-act="clear">Wyczyść filtry</button>` : `<button class="btn main" data-act="add">Dodaj pliki</button>`);
+  hydrate($('#found'));
+}
+function bars(R, f) { const m = Math.max(1, ...R.map(r => r.v)); return `<div class="bars">${R.map(r => `<${r.id ? `button data-act="${r.act}" data-id="${r.id}"` : 'div'} class="bar"><span><b>${h(r.n)}</b><em>${f(r.v)}</em></span><i style="width:${Math.max(r.v ? 1 : 0, 100 * r.v / m)}%;background:${r.c}"></i><small>${r.t}</small></${r.id ? 'button' : 'div'}>`).join('')}</div>`; }
+const actRows = L => db.acts.map(a => { const R = L.filter(r => actsOf(r).includes(a.id)), t = sum(R, r => marked(r, a.id)); return { n: a.name, v: R.length, c: a.color, id: a.id, act: 'act', t: t ? 'zaznaczone ' + long(t) : 'bez zaznaczonych momentów' }; }).filter(r => r.v).sort((a, b) => b.v - a.v);
+function months(L) {
+  const now = new Date(), M = Array.from({ length: 12 }, (_, i) => { const d = new Date(now.getFullYear(), now.getMonth() - 11 + i, 1), e = +new Date(d.getFullYear(), d.getMonth() + 1, 1); return { n: d.toLocaleDateString('pl-PL', { month: 'short' }), c: L.filter(r => r.date >= +d && r.date < e).length }; }), m = Math.max(1, ...M.map(x => x.c));
+  return `<div class="months">${M.map(x => `<div><em>${x.c || ''}</em><i style="height:${x.c ? Math.max(4, 90 * x.c / m) : 2}px"></i><small>${x.n}</small></div>`).join('')}</div>`;
+}
+function stats() {
+  top('Statystyki'); const L = db.recs, d = sum(L, r => r.dur);
+  if (!L.length) { view.innerHTML = `<div class="empty">${REEL}<h2>Jeszcze nie ma czego liczyć</h2><button class="btn main" data-act="add">Dodaj pliki</button></div>`; return; }
+  const row = p => { const R = recsOf(p.id), t = sum(R, r => r.dur); return { n: p.name, id: p.id, act: 'person', c: p.color, count: R.length, dur: t, v: statBy === 'dur' ? t : statBy === 'avg' ? avg(R) : R.length, t: `${many(R)}, ${t ? `średnio ${long(avg(R))}, najdłuższe ${long(Math.max(0, ...R.map(r => r.dur)))}` : 'bez filmów'}` }; };
+  view.innerHTML = `<div class="total"><strong>${long(d)}</strong><span>${many(L)}, ${pl(others().length, 'osoba', 'osoby', 'osób')}, ${size(sum(L, r => r.gone ? 0 : r.size))} w telefonie</span></div>
+  <h2>Osoby</h2><div class="seg">${[['dur', 'Łączny czas'], ['count', 'Liczba'], ['avg', 'Średnia']].map(([k, n]) => `<button data-act="stat" data-v="${k}" aria-pressed="${statBy === k}">${n}</button>`).join('')}</div>${others().length ? bars(others().map(row).sort((a, b) => b.v - a.v), statBy === 'count' ? x => x : long) : '<p class="soft">Przypisz nagrania do osób, a pojawią się tu ich wyniki.</p>'}
+  <h2>Czynności</h2>${actRows(L).length ? bars(actRows(L), x => x) : '<p class="soft">Oznacz czynności na nagraniach, żeby zobaczyć, czego jest najwięcej.</p>'}
+  <h2>Ostatnie 12 miesięcy</h2>${months(L)}`;
+}
+function personView() {
+  const p = person(route.id); if (!p) return back(); const L = recsOf(p.id).sort((a, b) => b.date - a.date), d = sum(L, r => r.dur);
+  top(p.name, `<button class="ib" data-act="edit-person" aria-label="Zmień dane osoby">${ico('gear')}</button>`);
+  view.innerHTML = `<div class="who" style="--c:${p.color}">${p.pic ? img(p.pic) : REEL}<div><strong>${long(d)}</strong><span>${many(L)}</span></div></div>
+  ${L.length ? `<dl class="facts"><div><dt>Średnio</dt><dd>${long(avg(L))}</dd></div><div><dt>Najdłuższe</dt><dd>${long(Math.max(...L.map(r => r.dur)))}</dd></div><div><dt>Miejsce</dt><dd>${size(sum(L, r => r.gone ? 0 : r.size))}</dd></div></dl>${actRows(L).length ? '<h2>Czynności</h2>' + bars(actRows(L), x => x) : ''}<h2>Nagrania i zdjęcia</h2><div class="grid">${L.slice(0, more).map(card).join('')}</div>${L.length > more ? '<button class="btn" data-act="more">Pokaż więcej</button>' : ''}` : '<p class="soft">Nie ma jeszcze nagrań z tą osobą.</p>'}<button class="btn main" data-act="add" data-to="${p.id}">Dodaj pliki tej osoby</button>`;
+}
+function sortView() {
+  top('Kto to jest?'); const L = db.recs.flatMap(r => unknown(r).map(f => ({ r, f, g: guess(r, f) }))).sort((a, b) => !!b.g - !!a.g || b.f.n - a.f.n).slice(0, 40);
+  view.innerHTML = L.length ? `<p class="soft">Podpisz twarz raz. Następne nagrania tej osoby trafią do niej same.</p>` + L.map(({ r, f, g }) => `<div class="face">${img(f.pic)}<div><b>${h(r.name)}</b><small>${day(r.date)}, ${r.kind === 'photo' ? 'zdjęcie' : clock(r.dur)}</small>${g ? `<p>Czy to ${h(g.name)}?</p><div class="two"><button class="btn main" data-act="face-yes" data-id="${r.id}" data-f="${f.pic}" data-p="${g.id}">Tak</button><button class="btn" data-act="face-no" data-id="${r.id}" data-f="${f.pic}" data-p="${g.id}">Nie</button></div>` : `<button class="btn main" data-act="name-face" data-id="${r.id}" data-f="${f.pic}">Podpisz</button>`}<button class="btn" data-act="skip-face" data-id="${r.id}" data-f="${f.pic}">Pomiń</button></div></div>`).join('') : `<div class="empty">${ico('face')}<h2>Wszystkie twarze podpisane</h2></div>`;
+}
+
+/* ---------- jedno nagranie ---------- */
+async function player(r, box) {
+  if (r.gone) { box.innerHTML = `<div class="gone">${r.kind === 'audio' ? REEL : img(r.id)}<p>Został sam wpis. Dodaj ten sam plik jeszcze raz, a apka go podepnie do wpisu.</p></div>`; hydrate(box); return; }
+  if (r.kind === 'photo') try {
+    const u = URL.createObjectURL(await readFile(r)), i = route.ids?.indexOf(r.id) ?? -1; if (!box.isConnected) return URL.revokeObjectURL(u);
+    box.innerHTML = `<div class="photo"><img src="${u}" alt="">${i > 0 ? `<button class="ib" data-act="step" data-v="-1" aria-label="Poprzednie">${ico('back')}</button>` : ''}${i >= 0 && i < route.ids.length - 1 ? `<button class="ib nx" data-act="step" data-v="1" aria-label="Następne">${ico('back')}</button>` : ''}</div>`; $('img', box).onload = () => URL.revokeObjectURL(u); return;
+  } catch { box.innerHTML = '<p class="soft">Nie ma już tego pliku w pamięci apki. Dodaj go ponownie, a wpis wróci do życia.</p>'; r.gone = true; save(); return; }
+  const v = document.createElement(r.kind); v.controls = true; v.playsInline = true; v.preload = 'metadata'; box.replaceChildren(v); media = v;
+  try { const f = await readFile(r); if (media !== v) return; v.src = URL.createObjectURL(f); v.onerror = () => { if (media === v) box.insertAdjacentHTML('beforeend', '<p class="soft">Telefon nie odtworzy tego pliku. Spróbuj zmienić format na MP4.</p>'); }; }
+  catch (e) { console.warn(e); box.innerHTML = '<p class="soft">Nie ma już tego pliku w pamięci apki. Dodaj go ponownie, a wpis wróci do życia.</p>'; r.gone = true; save(); }
+}
+function recView() {
+  const r = rec(route.id); if (!r) return back();
+  top(names(r) || 'Bez osoby', `<button class="ib${r.fav ? ' on' : ''}" data-act="fav" aria-pressed="${r.fav}" aria-label="Ulubione">${ico('heart')}</button>`);
+  view.innerHTML = `<div id="play"></div><div id="line"></div><div id="parts"></div>`; player(r, $('#play')).then(() => { if (route?.at && media) { const t = route.at; media.addEventListener('loadedmetadata', () => { media.currentTime = t; }, { once: true }); } });
+  recParts();
+}
+function recParts() {
+  const r = rec(route?.id); if (!r || !$('#parts')) return; const still = r.gone || r.kind === 'photo', moment = markMode && !still;
+  $('#top h1').textContent = names(r) || 'Bez osoby';
+  const M = [...r.marks].sort((a, b) => a.s - b.s), open = r.marks.filter(m => m.e == null).map(m => m.a), U = unknown(r), a0 = actsOf(r);
+  $('#line').innerHTML = M.length ? `<div class="line">${M.map(m => `<button data-act="jump" data-t="${m.s}" aria-label="${h(act(m.a)?.name)} ${clock(m.s)}" style="left:${100 * m.s / r.dur}%;width:${Math.max(1.5, 100 * ((m.e ?? m.s) - m.s) / r.dur)}%;background:${act(m.a)?.color}"></button>`).join('')}</div>` : '';
+  $('#parts').innerHTML = `<section><h2>Osoby</h2><div class="chips">${r.people.map(person).filter(Boolean).map(p => `<button data-act="off-person" data-id="${p.id}" aria-pressed="true" style="--c:${p.color}">${h(p.name)}${r.auto?.includes(p.id) ? ' <small>auto</small>' : ''} ${ico('x')}</button>`).join('')}<button data-act="who">${ico('plus')} Osoba</button></div>
+  ${U.length ? `<div class="faces">${U.map(f => `<button data-act="name-face" data-id="${r.id}" data-f="${f.pic}">${img(f.pic)}<span>Kto to?</span></button>`).join('')}</div>` : ''}</section>
+  <section><h2>Czynności</h2>${still ? '' : `<div class="seg"><button data-act="mode" data-v="" aria-pressed="${!markMode}">Całe nagranie</button><button data-act="mode" data-v="1" aria-pressed="${markMode}">Moment</button></div>${markMode ? '<p class="soft">Dotknij czynności, gdy się zaczyna, i drugi raz, gdy się kończy.</p>' : ''}`}
+  <div class="chips">${[...db.acts].sort(byName).map(a => `<button data-act="act-tap" data-id="${a.id}" aria-pressed="${moment ? open.includes(a.id) : a0.includes(a.id)}" class="${moment && open.includes(a.id) ? 'live' : ''}" style="--c:${a.color}">${h(a.name)}${moment && open.includes(a.id) ? ` <small>od ${clock(r.marks.find(m => m.a === a.id && m.e == null).s)}</small>` : ''}</button>`).join('')}<button data-act="acts">${ico('plus')} Lista</button></div>
+  ${M.length ? `<ul class="marks">${M.map(m => `<li style="--c:${act(m.a)?.color}"><button data-act="jump" data-t="${m.s}">${ico('play')}<b>${h(act(m.a)?.name)}</b><span>${clock(m.s)}${m.e != null ? '–' + clock(m.e) : ', trwa'}</span></button><button class="ib" data-act="del-mark" data-id="${m.id}" aria-label="Usuń zaznaczenie">${ico('x')}</button></li>`).join('')}</ul>` : ''}</section>
+  ${r.gone ? '' : `<section class="tools">${r.kind === 'photo' ? '' : `<button class="btn" data-act="cut">${ico('cut')}Potnij</button>`}<button class="btn" data-act="format">${ico('swap')}Zmień format</button><button class="btn" data-act="share">${ico('out')}Udostępnij</button>${r.kind !== 'audio' ? `<button class="btn" data-act="faces">${ico('face')}Szukaj twarzy</button>` : ''}</section>`}
+  <section><h2>Opis</h2><label>Nazwa<input id="r-name" value="${h(r.name)}"></label><label>Data<input id="r-date" type="date" value="${iso(r.date)}"></label><label>Notatka<textarea id="r-note" rows="2">${h(r.note)}</textarea></label><p class="soft">${r.kind === 'photo' ? 'Zdjęcie' : clock(r.dur)}, ${size(r.size)}, ${r.ext.toUpperCase()}${r.h ? `, ${r.w}×${r.h}` : ''}${r.vc ? `, ${({ avc: 'H.264', hevc: 'HEVC' })[r.vc] || r.vc.toUpperCase()}` : ''}</p></section>
+  ${r.gone ? '' : '<button class="btn" data-act="release">Usuń plik, zostaw wpis</button>'}<button class="btn red" data-act="del-rec">${ico('bin')}${r.kind === 'photo' ? 'Usuń zdjęcie' : 'Usuń nagranie'}</button>`;
+  hydrate($('#parts'));
+}
+
+/* ---------- cięcie ---------- */
+function cutView() {
+  const r = rec(route.id); if (!r) return back(); top('Potnij'); cut ||= { segs: [{ s: 0, e: r.dur, on: true }], level: 1, min: 10, exact: false, drop: false };
+  view.innerHTML = `<div id="play"></div><div id="strip"></div><div id="segs"></div>`; player(r, $('#play')).then(() => media?.addEventListener('timeupdate', head)); cutParts();
+}
+function head() { const e = $('#strip u'), r = rec(route?.id); if (e && r && media) e.style.left = 100 * media.currentTime / r.dur + '%'; }
+function cutParts() {
+  const r = rec(route.id), S = cut.segs, n = S.filter(s => s.on).length;
+  $('#strip').innerHTML = `<div class="strip" data-act="seek">${S.map((s, i) => `<i class="${s.on ? '' : 'off'}" style="left:${100 * s.s / r.dur}%;width:${100 * (s.e - s.s) / r.dur}%;--c:${COLORS[i % COLORS.length]}">${S.length < 16 ? i + 1 : ''}</i>`).join('')}<u></u></div><div class="two"><button class="btn" data-act="split-here">${ico('cut')}Utnij tutaj</button>${r.kind === 'video' ? `<button class="btn main" data-act="find-parts">Znajdź nagrania</button>` : ''}</div>${r.marks.length ? '<button class="btn" data-act="by-marks">Potnij według zaznaczonych czynności</button>' : ''}`;
+  $('#segs').innerHTML = `${r.kind === 'video' ? `<details${cut.more ? ' open' : ''}><summary>Jak dzielić</summary><label>Czułość<select id="c-level">${opts([['0', 'Tylko wyraźne zmiany'], ['1', 'Zwykła'], ['2', 'Wysoka, więcej części']], String(cut.level))}</select></label><label>Najkrótsza część<select id="c-min">${opts([['3', '3 sekundy'], ['10', '10 sekund'], ['30', '30 sekund'], ['60', 'minuta'], ['180', '3 minuty']], String(cut.min))}</select></label></details>` : ''}
+  <ol class="segs">${S.map((s, i) => `<li class="${s.on ? '' : 'off'}" style="--c:${COLORS[i % COLORS.length]}"><button class="go" data-act="play-seg" data-i="${i}"><i>${i + 1}</i><b>${clock(s.s)}–${clock(s.e)}</b><span>${long(s.e - s.s)}</span></button>${i + 1 < S.length ? `<button class="txt" data-act="join" data-i="${i}">Połącz z ${i + 2}</button>` : ''}<button class="txt" data-act="seg-on" data-i="${i}" aria-pressed="${s.on}">${s.on ? 'Pomiń' : 'Weź'}</button></li>`).join('')}</ol>
+  <label class="check"><input type="checkbox" id="c-exact"${cut.exact ? ' checked' : ''}><span>Tnij co do klatki<small>Trwa dłużej, bo obraz jest zapisywany od nowa. Bez tego jakość zostaje, a początek może przesunąć się o sekundę lub dwie.</small></span></label>
+  <label class="check"><input type="checkbox" id="c-drop"${cut.drop ? ' checked' : ''}><span>Po cięciu usuń długie nagranie</span></label>
+  <button class="btn main" data-act="do-cut"${n && !(S.length === 1 && S[0].s < .1 && r.dur - S[0].e < .1) ? '' : ' disabled'}>Zapisz części (${n})</button>`;
+  head();
+}
+const okFmt = r => { const f = { m4v: 'mp4', aac: 'm4a', flac: 'm4a', ogg: 'm4a', opus: 'm4a', ts: 'mp4' }[r.ext] || r.ext; return FORMATS[f] ? f : r.kind === 'video' ? 'mp4' : 'm4a'; };
+async function make(r, o, extra, p, sig) {
+  const fmt = o.fmt || okFmt(r), name = `${uid()}.${fmt}`, src = await readFile(r);
+  try { if (r.kind === 'photo') await copyFile(name, await convertPhoto(src, fmt, o.height)); else await convert(src, name, { ...o, fmt, date: r.date }, x => p(x * .95), sig); const f = await readFile({ file: name, ext: fmt, date: r.date }, (extra.name || r.name) + '.' + fmt); return await add(f, extra, p, sig, name); }
+  catch (e) { await removeFile(name).catch(() => {}); throw e; }
+}
+async function doCut() {
+  const r = rec(route.id), S = cut.segs.filter(s => s.on), { exact, drop } = cut; let ok = 0; back();
+  toast(`Tnę na ${pl(S.length, 'część', 'części', 'części')}. Nie zamykaj apki.`);
+  const R = await Promise.all(S.map((s, i) => job(`Część ${i + 1} z ${S.length}`, (p, sig) => {
+    const marks = r.marks.filter(m => m.s < s.e && (m.e ?? m.s) > s.s).map(m => ({ id: uid(), a: m.a, s: Math.max(0, m.s - s.s), e: Math.min(s.e, m.e ?? m.s) - s.s }));
+    // Kilka osób na długim nagraniu: każdą część rozpoznajemy osobno. Jedna osoba przechodzi na wszystkie części.
+    const one = r.people.filter(x => !person(x)?.me).length < 2;
+    return make(r, { start: s.s, end: s.e, exact }, { name: `${r.name} ${i + 1}`, date: r.date + s.s * 1000, people: one ? r.people : [], acts: r.acts, marks }, p, sig);
+  })));
+  ok = R.filter(Boolean).length;
+  if (drop && ok === S.length) { await removeRec(r); if (route?.id === r.id) back(); }
+  toast(ok === S.length ? `Gotowe: ${pl(ok, 'nowe nagranie', 'nowe nagrania', 'nowych nagrań')}.` : `Zapisano ${ok} z ${S.length} części. Długie nagranie zostało.`); soft();
+}
+
+/* ---------- okna ---------- */
+function openSheet(title, body, kind = '') { sheet.dataset.kind = kind; sheet.innerHTML = `<header><h2>${h(title)}</h2><button class="ib" data-act="close" aria-label="Zamknij">${ico('x')}</button></header><div class="body">${body}</div>`; if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0; hydrate(sheet); }
+const closeSheet = () => sheet.open && sheet.close();
+let askOk = null;
+function confirmSheet(title, text, yes, f) { askOk = f; openSheet(title, `<p>${h(text)}</p><button class="btn red" data-act="yes">${h(yes)}</button><button class="btn" data-act="close">Anuluj</button>`); }
+let picking = null, addTo = null;
+function whoSheet(r, f) {
+  picking = { r, f }; openSheet(f ? 'Kto to jest?' : 'Kto jest na nagraniu?', `${f ? `<div class="face">${img(f.pic)}</div>` : ''}<div class="chips">${[...db.people].sort(byName).filter(p => f || !r.people.includes(p.id)).map(p => `<button data-act="pick-person" data-id="${p.id}" style="--c:${p.color}">${h(p.name)}</button>`).join('')}</div><form id="f-person"><label>Nowa osoba<input name="n" autocomplete="off" required maxlength="40"></label>${db.people.some(p => p.me) ? '' : '<label class="check"><input type="checkbox" name="me"><span>To ja<small>Nie pokazuj mnie na półce ani w statystykach.</small></span></label>'}<button class="btn main">Zapisz</button></form>`);
+}
+function picked(p) { const { r, f } = picking || {}; picking = null; closeSheet(); if (r) { if (f) learn(r, f, p); else { if (!r.people.includes(p.id)) r.people.push(p.id); r.no = r.no.filter(x => x !== p.id); save(); } } if (route?.v === 'rec') recParts(); else render(); }
+const actsSheet = () => openSheet('Czynności', `<form id="f-acts"><label>Dodaj, każdą w osobnej linii<textarea name="t" rows="5" required></textarea></label><button class="btn main">Dodaj do listy</button></form>${db.acts.length ? `<ul class="edit">${[...db.acts].sort(byName).map(a => `<li><input data-rename="${a.id}" value="${h(a.name)}" aria-label="Nazwa czynności"><button class="ib" data-act="del-act" data-id="${a.id}" aria-label="Usuń ${h(a.name)}">${ico('bin')}</button></li>`).join('')}</ul>` : ''}`);
+function hiddenSheet() {
+  openSheet('Z albumu Ukryte', `<p>iPhone nie pokazuje albumu Ukryte innym apkom, więc nagrania trzeba przenieść przez Pliki.</p><ol class="steps"><li>Zdjęcia, potem album <b>Ukryte</b>. Odblokuj go Face ID.</li><li><b>Wybierz</b> i zaznacz nagrania i zdjęcia.</li><li><b>Udostępnij</b>, potem <b>Zachowaj w Plikach</b>. Wskaż miejsce <b>Na moim iPhonie</b>, żeby nie trafiły do iCloud.</li><li>Wróć tutaj, dotknij przycisku niżej i wybierz <b>Pliki</b>.</li><li>Po wgraniu skasuj te kopie z Plików, także z folderu Ostatnio usunięte.</li></ol><p>W apce pliki leżą w jej prywatnej pamięci. Nie widać ich w galerii, w Plikach ani w wyszukiwaniu telefonu.</p><p class="soft">Oryginały w albumie Ukryte zostają nietknięte. Jeśli mają tam zostać na stałe, w nagraniu użyj „Usuń plik, zostaw wpis”. Zachowasz osobę, czynności i statystyki bez zajmowania miejsca drugi raz.</p><button class="btn main" data-act="pick">Wybierz pliki</button>`);
+}
+const addSheet = to => { addTo = to || null; openSheet(to ? 'Pliki: ' + person(to).name : 'Dodaj pliki', `<button class="btn main" data-act="pick">Z galerii lub Plików</button><button class="btn" data-act="hidden">Z albumu Ukryte</button><p class="soft">${to ? 'Wszystkie wybrane pliki trafią do tej osoby.' : 'Osobę apka rozpozna po twarzy albo po imieniu w nazwie pliku.'} Pliki są kopiowane do prywatnej pamięci apki i nie pojawiają się w galerii. Oryginał z galerii ukryj lub usuń.</p>`); };
+function formatSheet() {
+  const r = rec(route.id), f = r.kind === 'video' ? 'mp4' : 'm4a', rep = '<label class="check"><input type="checkbox" name="rep"><span>Zastąp obecny plik<small>Bez tego powstanie drugi wpis z tym samym opisem.</small></span></label><button class="btn main">Zmień format</button>';
+  if (r.kind === 'photo') return openSheet('Zmień format', `<form id="f-format"><label>Format<select name="fmt">${opts(Object.entries(PHOTO).map(([k, v]) => [k, v[0]]), 'jpg')}</select></label><label>Dłuższy bok<select name="height">${opts([['', 'Bez zmian'], ['4000', '4000 px'], ['2000', '2000 px'], ['1200', '1200 px']], '')}</select></label>${rep}</form>`);
+  openSheet('Zmień format', `<form id="f-format"><label>Format<select name="fmt" id="fmt">${opts(Object.entries(FORMATS).filter(([, v]) => r.kind === 'video' || v[1] === 'audio').map(([k, v]) => [k, v[0] + (v[1] === 'audio' && r.kind === 'video' ? ' (sam dźwięk)' : '')]), f)}</select></label><div id="f-video"${r.kind === 'video' ? '' : ' hidden'}><label>Obraz<select name="codec" id="codec"><option value="">Bez zmian, jeśli się da</option><option value="avc">H.264, działa wszędzie</option><option value="hevc">HEVC, mniejszy plik</option></select></label><label>Rozmiar<select name="height">${opts([['', 'Bez zmian'], ['1080', '1080p'], ['720', '720p'], ['480', '480p']], '')}</select></label></div>${rep}</form>`);
+}
+async function doFormat(d) {
+  const r = rec(route.id), fmt = d.get('fmt'), rep = d.get('rep'), vid = FORMATS[fmt]?.[1] === 'video'; closeSheet();
+  const n = await job('Zmieniam format: ' + r.name, async (p, sig) => {
+    const o = { fmt, codec: vid && d.get('codec') || null, height: (vid || r.kind === 'photo') && +d.get('height') || null };
+    if (!rep) return make(r, o, { name: r.name + ' ' + (FORMATS[fmt] || PHOTO[fmt])[0], date: r.date, people: r.people, acts: r.acts, marks: r.marks.map(m => ({ ...m, id: uid() })), nofaces: true }, p, sig);
+    const old = r.file; await make(r, o, { twin: r, name: r.name, nofaces: true }, p, sig); await removeFile(old).catch(console.warn); return r;
+  });
+  if (n) { toast(rep ? 'Format zmieniony.' : 'Gotowe. Nowy plik jest w Zbiorze.'); if (route?.v === 'rec' && route.id === r.id && rep) render(); }
+}
+async function share(files) {
+  leaving = Date.now();
+  if (navigator.canShare?.({ files })) try { await navigator.share({ files }); return; } catch (e) { if (e.name === 'AbortError') return; if (e.name === 'NotAllowedError') return toast('Dotknij jeszcze raz, plik jest już gotowy.'); }
+  for (const f of files) { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 6e4); }
+}
+const safe = s => s.replace(/[\\/:*?"<>|]+/g, '-').slice(0, 80);
+async function settings() {
+  const e = await navigator.storage.estimate?.().catch(() => null);
+  openSheet('Ustawienia', `<h3>Blokada</h3><p class="soft">${db.lock ? 'Apka pyta o PIN przy każdym otwarciu.' : 'Bez PIN-u każdy, kto ma odblokowany telefon, otworzy apkę.'}</p>${db.lock ? `<div class="two"><button class="btn" data-act="pin-new">Zmień PIN</button><button class="btn" data-act="pin-off">Wyłącz</button></div>${window.PublicKeyCredential ? `<button class="btn" data-act="faceid">${db.lock.cred ? 'Wyłącz Face ID' : 'Otwieraj też przez Face ID'}</button>` : ''}` : '<button class="btn main" data-act="pin-new">Ustaw PIN</button>'}
+  <h3>Sortowanie</h3><label class="check"><input type="checkbox" id="s-faces"${db.set.faces ? ' checked' : ''}><span>Rozpoznawaj osoby przy wgrywaniu<small>Działa w telefonie. Za pierwszym razem apka dociąga 13 MB.</small></span></label><button class="btn" data-act="acts">Lista czynności</button>
+  <h3>Kopia katalogu</h3><p class="soft">Kopia zawiera osoby, czynności i opisy, ale nie same nagrania. ${db.backup ? 'Ostatnia: ' + day(db.backup) + '.' : ''}</p><div class="two"><button class="btn" data-act="backup">Zapisz kopię</button><button class="btn" data-act="restore">Wczytaj</button></div>
+  <p class="warn"><b>Usunięcie ikony apki kasuje wszystkie nagrania i zdjęcia.</b> Najważniejsze trzymaj też gdzie indziej.</p>
+  <p class="soft">${e ? `Zajęte ${size(e.usage)}, dostępne ${size(e.quota - e.usage)}. ` : ''}Wersja ${VERSION}.</p><button class="btn" data-act="update">Sprawdź aktualizację</button><button class="btn red" data-act="wipe">Skasuj wszystko</button>`);
+}
+async function backup() {
+  const pics = {}; for (const k of db.people.map(p => p.pic).filter(Boolean)) { const b = await get(k, 'pics'); if (b) pics[k] = { t: b.type, b: btoa(String.fromCharCode(...new Uint8Array(b.bytes))) }; }
+  const o = { szpula: 1, recs: db.recs.map(r => ({ ...r, faces: [], gone: true })), people: db.people, acts: db.acts, pics };
+  await share([new File([JSON.stringify(o)], `szpula-kopia-${iso(Date.now())}.json`, { type: 'application/json' })]); db.backup = Date.now(); save();
+}
+async function restore(f) {
+  let o; try { o = JSON.parse(await f.text()); if (o.szpula !== 1 || ![o.recs, o.people, o.acts].every(Array.isArray)) throw 0; } catch { return toast('To nie jest kopia ze Szpuli.'); }
+  const col = c => /^#[0-9a-f]{6}$/i.test(c) ? c : COLORS[0], sid = s => String(s).replace(/[^a-z0-9]/gi, ''), ids = L => (Array.isArray(L) ? L : []).map(sid), num = x => +x || 0;
+  const miss = (L, x) => !L.some(y => y.id === x.id); let n = 0;
+  for (const p of o.people) { const q = { id: sid(p.id), name: String(p.name), alias: (p.alias || []).map(String), faces: (p.faces || []).filter(d => Array.isArray(d) && d.length === 128).map(d => d.map(num)), color: col(p.color), me: !!p.me, pic: p.pic ? sid(p.pic) : null }; if (miss(db.people, q)) db.people.push(q); }
+  for (const a of o.acts) { const q = { id: sid(a.id), name: String(a.name), color: col(a.color) }; if (miss(db.acts, q)) db.acts.push(q); }
+  for (const r of o.recs) { const q = { id: sid(r.id), name: String(r.name), note: String(r.note || ''), date: num(r.date), added: num(r.added), dur: num(r.dur), size: num(r.size), w: num(r.w), h: num(r.h), kind: ['audio', 'photo'].includes(r.kind) ? r.kind : 'video', ext: sid(r.ext), vc: r.vc ? sid(r.vc) : null, ac: r.ac ? String(r.ac) : null, key: String(r.key), fav: !!r.fav, people: ids(r.people), acts: ids(r.acts), no: ids(r.no), auto: ids(r.auto), marks: (r.marks || []).map(m => ({ id: sid(m.id), a: sid(m.a), s: num(m.s), e: m.e == null ? null : num(m.e) })), faces: [], file: '', gone: true }; if (miss(db.recs, q) && !db.recs.some(x => x.key === q.key)) { db.recs.push(q); n++; } }
+  for (const [k, p] of Object.entries(o.pics || {})) try { await putPic(sid(k), new Blob([Uint8Array.from(atob(p.b), c => c.charCodeAt(0))], { type: 'image/jpeg' })); } catch { }
+  await save(); closeSheet(); render(); toast(`Wczytano ${pl(n, 'wpis', 'wpisy', 'wpisów')}. Dodaj pliki, a same się podepną.`);
+}
+
+/* ---------- blokada ---------- */
+const lock = $('#lock'), b64 = b => btoa(String.fromCharCode(...new Uint8Array(b))), un64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+let pin = '', pinMode = '', first = '', hidden = 0, leaving = 0, wrong = 0, until = 0;
+async function hash(p, salt) { const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(p), 'PBKDF2', false, ['deriveBits']); return b64(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: un64(salt), iterations: 2e5 }, k, 256)); }
+function pinPad(mode, msg) {
+  pin = ''; pinMode = mode; lock.hidden = false; $('#app').inert = true; closeSheet(); media?.pause();
+  lock.innerHTML = `${REEL}<p id="pin-msg" aria-live="polite">${h(msg || ({ open: 'Podaj PIN', new: 'Wymyśl PIN, 4 cyfry', again: 'Powtórz PIN' })[mode])}</p><div class="dots">${'<i></i>'.repeat(4)}</div><div class="pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-pin="${n}">${n}</button>`).join('')}${mode === 'open' ? db.lock?.cred ? `<button data-pin="face" aria-label="Face ID">${ico('face')}</button>` : '<span></span>' : `<button data-pin="cancel" aria-label="Anuluj">${ico('x')}</button>`}<button data-pin="0">0</button><button data-pin="del" aria-label="Usuń cyfrę">${ico('back')}</button></div>${mode === 'open' ? '<button class="txt" data-pin="lost">Nie pamiętam PIN-u</button>' : '<p class="soft">Zapamiętaj go. Bez PIN-u można tylko skasować wszystko i zacząć od nowa. PIN zasłania apkę, ale nie szyfruje plików.</p>'}`;
+}
+const unlock = () => { lock.hidden = true; lock.innerHTML = ''; $('#app').inert = false; wrong = 0; };
+async function key(k) {
+  if (k === 'cancel') return unlock();
+  if (k === 'face') return faceOpen();
+  if (k === 'lost') { if (!confirm('Skasować wszystkie nagrania i cały katalog? Tego nie da się cofnąć.')) return; return wipe(); }
+  if (k === 'del') pin = pin.slice(0, -1); else if (pin.length < 4) pin += k;
+  $$('.dots i', lock).forEach((d, i) => d.classList.toggle('on', i < pin.length));
+  if (pin.length < 4) return; const p = pin;
+  if (pinMode === 'new') { first = p; return pinPad('again'); }
+  if (pinMode === 'again') { if (p !== first) return pinPad('new', 'PIN-y się różnią. Wymyśl jeszcze raz'); const salt = b64(crypto.getRandomValues(new Uint8Array(16))); db.lock = { ...db.lock, salt, hash: await hash(p, salt) }; await save(); unlock(); return toast('PIN ustawiony.'); }
+  if (Date.now() < until) return pinPad('open', `Odczekaj ${Math.ceil((until - Date.now()) / 1000)} s`);
+  if (await hash(p, db.lock.salt) === db.lock.hash) return unlock();
+  if (++wrong % 5 === 0) until = Date.now() + 3e4; pinPad('open', 'Zły PIN, spróbuj jeszcze raz');
+}
+async function faceOpen() { try { leaving = Date.now(); await navigator.credentials.get({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)), allowCredentials: [{ type: 'public-key', id: un64(db.lock.cred), transports: ['internal'] }], userVerification: 'required', timeout: 6e4 } }); unlock(); } catch (e) { console.warn(e); const m = $('#pin-msg'); if (m) m.textContent = 'Face ID się nie udało. Podaj PIN'; } }
+async function faceSet() {
+  if (db.lock.cred) { delete db.lock.cred; await save(); return settings(); }
+  try { leaving = Date.now(); const c = await navigator.credentials.create({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)), rp: { name: 'Szpula' }, user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'Szpula', displayName: 'Szpula' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }], authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' } } }); db.lock.cred = b64(c.rawId); await save(); toast('Face ID włączone.'); settings(); } catch (e) { console.warn(e); toast('Nie udało się włączyć Face ID. PIN działa dalej.'); }
+}
+async function wipe() { for (const f of await listFiles().catch(() => [])) await removeFile(f).catch(() => {}); indexedDB.deleteDatabase('szpula'); location.reload(); }
+document.addEventListener('visibilitychange', () => {
+  document.body.classList.toggle('cover', document.hidden);
+  if (document.hidden) { hidden = Date.now(); if (db.lock) media?.pause(); return; }
+  // Wybór plików i udostępnianie też chowają apkę; wtedy dajemy pięć minut zamiast pytać od razu
+  if (db.lock && lock.hidden && Date.now() - hidden > (hidden - leaving < 3000 ? 3e5 : 3000)) pinPad('open');
+  if (busy) navigator.wakeLock?.request('screen').then(w => { wake = w; }).catch(() => {});
+  swReg?.update().catch(() => {});
+});
+addEventListener('pagehide', () => document.body.classList.add('cover')); addEventListener('pageshow', () => document.body.classList.remove('cover'));
+
+/* ---------- zdarzenia ---------- */
+const at = () => media?.currentTime || 0;
+const A = {
+  tab: d => { trail = []; route = null; tab = d.v; more = 60; render(); scrollTo(0, 0); }, back, close: closeSheet, yes: () => { closeSheet(); const f = askOk; askOk = null; f?.(); },
+  stop: () => { const n = busy?.name; jobs.splice(0).forEach(j => j.ok(null)); busy?.stop.abort(); if (n) toast('Przerywam.'); },
+  add: d => addSheet(d.to || (route?.v === 'person' ? route.id : null)), hidden: hiddenSheet, pick: () => { leaving = Date.now(); $('#pick').click(); },
+  settings, sort: () => { closeSheet(); go({ v: 'sort' }); }, person: d => { closeSheet(); more = 60; go({ v: 'person', id: d.id }); }, rec: d => go({ v: 'rec', id: d.id, ids: $$('.card', view).map(c => c.dataset.id) }), loose: () => { closeSheet(); trail = []; route = null; filt = { ...filt, q: '', a: [], p: '-', kind: '', fav: false }; tab = 'list'; render(); scrollTo(0, 0); },
+  kind: d => { filt.kind = d.v; more = 60; render(); }, step: d => { const i = route.ids.indexOf(route.id) + +d.v; if (route.ids[i]) { route = { ...route, id: route.ids[i] }; render(); } },
+  act: d => { trail = []; route = null; filt = { q: '', p: '', a: [d.id], kind: '', fav: false }; tab = 'list'; render(); scrollTo(0, 0); }, stat: d => { statBy = d.v; const y = scrollY; render(); scrollTo(0, y); },
+  'f-a': (d, e) => { filt.a = filt.a.includes(d.id) ? filt.a.filter(x => x !== d.id) : [...filt.a, d.id]; e.setAttribute('aria-pressed', filt.a.includes(d.id)); more = 60; listBody(); }, 'fav-only': () => { filt.fav = !filt.fav; render(); }, clear: () => { filt = { q: '', p: '', a: [], kind: '', fav: false }; render(); }, more: () => { more += 60; if (route) { const y = scrollY; render(); scrollTo(0, y); } else listBody(); },
+  fav: (d, e) => { const r = rec(route.id); r.fav = !r.fav; save(); e.classList.toggle('on', r.fav); e.setAttribute('aria-pressed', r.fav); }, who: () => whoSheet(rec(route.id)),
+  'off-person': d => { const r = rec(route.id); r.people = r.people.filter(x => x !== d.id); r.auto = (r.auto || []).filter(x => x !== d.id); r.no.push(d.id); for (const f of r.faces) if (f.p === d.id) f.p = null; save(); recParts(); },
+  'name-face': d => { const r = rec(d.id); whoSheet(r, r.faces.find(f => f.pic === d.f)); }, 'skip-face': d => { rec(d.id).faces.find(f => f.pic === d.f).p = '-'; save(); render(); }, 'pick-person': d => picked(person(d.id)),
+  'face-yes': d => { const r = rec(d.id); learn(r, r.faces.find(f => f.pic === d.f), person(d.p)); render(); }, 'face-no': d => { const f = rec(d.id).faces.find(f => f.pic === d.f); f.not = [...f.not || [], d.p]; save(); render(); },
+  'new-person': () => { picking = null; openSheet('Nowa osoba', '<form id="f-person"><label>Imię lub pseudonim<input name="n" autocomplete="off" required maxlength="40"></label><button class="btn main">Zapisz</button></form>'); },
+  'edit-person': () => { const p = person(route.id); openSheet(p.name, `<form id="f-edit"><label>Imię lub pseudonim<input name="n" value="${h(p.name)}" required maxlength="40"></label><label>Inne nazwy w plikach, po przecinku<input name="alias" value="${h((p.alias || []).join(', '))}" autocomplete="off"></label><fieldset><legend>Kolor</legend><div class="cols">${COLORS.map(c => `<label style="--c:${c}"><input type="radio" name="c" value="${c}"${c === p.color ? ' checked' : ''} aria-label="${c}"></label>`).join('')}</div></fieldset><label class="check"><input type="checkbox" name="me"${p.me ? ' checked' : ''}><span>To ja<small>Nie pokazuj mnie na półce ani w statystykach.</small></span></label><button class="btn main">Zapisz</button></form>${p.faces?.length ? '<button class="btn" data-act="forget">Zapomnij twarz</button>' : ''}<button class="btn red" data-act="del-person">Usuń osobę</button><button class="btn red" data-act="del-person-all">Usuń osobę i jej nagrania</button>`); },
+  forget: () => { const p = person(route.id); p.faces = []; p.pic = null; save(); closeSheet(); render(); toast('Twarz zapomniana.'); },
+  'del-person': () => { const p = person(route.id); confirmSheet('Usunąć osobę?', `${p.name} zniknie z półki. Nagrania zostaną bez przypisania.`, 'Usuń osobę', () => { dropPerson(p); back(); }); },
+  'del-person-all': () => { const p = person(route.id), L = recsOf(p.id); confirmSheet('Usunąć wszystko?', `${p.name} i ${many(L)} znikną z apki na zawsze, także te, na których są inne osoby.`, 'Usuń wszystko', async () => { back(); for (const r of L) await removeRec(r); dropPerson(p); render(); }); },
+  acts: actsSheet, 'del-act': d => { const a = act(d.id), n = db.recs.filter(r => actsOf(r).includes(a.id)).length, f = () => { db.acts = db.acts.filter(x => x !== a); for (const r of db.recs) { r.acts = r.acts.filter(x => x !== a.id); r.marks = r.marks.filter(m => m.a !== a.id); } filt.a = filt.a.filter(x => x !== a.id); save(); actsSheet(); }; n ? confirmSheet('Usunąć czynność?', `„${a.name}” zniknie też z oznaczeń: ${nag(n)}.`, 'Usuń', f) : f(); },
+  mode: d => { markMode = !!d.v; recParts(); }, jump: d => { if (media) { media.currentTime = +d.t; media.play().catch(() => {}); } },
+  'act-tap': d => {
+    const r = rec(route.id);
+    if (markMode && !r.gone && r.kind !== 'photo') { const m = r.marks.find(x => x.a === d.id && x.e == null); if (m) { m.e = Math.max(m.s, at()); if (m.e - m.s < .3) m.e = Math.min(r.dur, m.s + 1); } else r.marks.push({ id: uid(), a: d.id, s: at(), e: null }); }
+    else if (r.acts.includes(d.id)) r.acts = r.acts.filter(x => x !== d.id); else if (r.marks.some(m => m.a === d.id)) return toast('Ta czynność ma zaznaczone momenty. Usuń je z listy niżej.'); else r.acts.push(d.id);
+    save(); recParts();
+  },
+  'del-mark': d => { const r = rec(route.id); r.marks = r.marks.filter(m => m.id !== d.id); save(); recParts(); },
+  share: () => openSheet('Udostępnić poza apkę?', '<p>Kopia wyjdzie ze Szpuli. „Zachowaj wideo” lub „Zachowaj obraz” wrzuci ją do zwykłej galerii, widocznej dla każdego, kto ma ten telefon.</p><button class="btn main" data-act="share-go">Udostępnij</button><button class="btn" data-act="close">Anuluj</button>'),
+  'share-go': async () => { const r = rec(route.id); await share([await readFile(r, safe(r.name) + '.' + r.ext)]); closeSheet(); }, faces: () => { faceJob(rec(route.id), true); }, format: formatSheet,
+  release: () => { const r = rec(route.id); confirmSheet('Usunąć plik?', 'Z apki zniknie plik, a zostaną miniatura, osoby, czynności i statystyki. Upewnij się, że masz oryginał.', 'Usuń plik', async () => { r.gone = true; await save(); await removeFile(r.file).catch(console.warn); render(); }); },
+  'del-rec': () => { const r = rec(route.id); confirmSheet(r.kind === 'photo' ? 'Usunąć zdjęcie?' : 'Usunąć nagranie?', 'Zniknie z apki na zawsze. Oryginał w galerii zostaje.', 'Usuń', async () => { back(); await removeRec(r); render(); }); },
+  cut: () => { cut = null; go({ v: 'cut', id: route.id }); }, 'split-here': () => { const t = at(), i = cut.segs.findIndex(s => t > s.s + .3 && t < s.e - .3); if (i < 0) return toast('Ustaw film w miejscu, gdzie ma być cięcie.'); const s = cut.segs[i]; cut.segs.splice(i, 1, { ...s, e: t }, { ...s, s: t }); cutParts(); },
+  'find-parts': async () => { const r = rec(route.id), c = cut; media?.pause(); const S = await job('Szukam granic nagrań', async (p, sig) => findParts(await readFile(r), r.dur, { level: c.level, min: c.min, ...db.set.faces && { who: peopleAt, differ } }, p, sig)); if (!S || cut !== c) return; c.segs = S; cutParts(); const n = S.filter(s => s.on).length; toast(n > 1 ? `Znaleziono ${pl(n, 'nagranie', 'nagrania', 'nagrań')}. Sprawdź podział przed zapisem.` : 'Wygląda na jedno nagranie. Zwiększ czułość albo utnij ręcznie.'); },
+  'by-marks': () => { const r = rec(route.id); cut.segs = r.marks.map(m => ({ s: m.s, e: m.e ?? r.dur, on: true })).filter(s => s.e - s.s > .3).sort((a, b) => a.s - b.s); cutParts(); },
+  join: d => { const i = +d.i, [a, b] = cut.segs.slice(i, i + 2); cut.segs.splice(i, 2, { s: a.s, e: Math.max(a.e, b.e), on: a.on || b.on }); cutParts(); }, 'seg-on': d => { cut.segs[d.i].on = !cut.segs[d.i].on; cutParts(); }, 'play-seg': d => { if (media) { media.currentTime = cut.segs[d.i].s + .05; media.play().catch(() => {}); } }, 'do-cut': doCut,
+  seek: (d, e, ev) => { const b = e.getBoundingClientRect(); if (media) media.currentTime = rec(route.id).dur * Math.min(1, Math.max(0, (ev.clientX - b.left) / b.width)); },
+  'pin-new': () => pinPad('new'), 'pin-off': () => { db.lock = null; save(); settings(); }, faceid: faceSet, backup, restore: () => { leaving = Date.now(); $('#load').click(); },
+  update: async () => { if (!swReg) return toast('Aktualizacje działają po dodaniu apki do ekranu początkowego.'); await swReg.update().catch(() => {}); setTimeout(() => { if (!stale) toast(swReg.installing ? 'Pobieram nową wersję.' : 'Masz najnowszą wersję.'); }, 800); }, wipe: () => confirmSheet('Skasować wszystko?', 'Znikną wszystkie nagrania, osoby i opisy z tej apki. Tego nie da się cofnąć.', 'Skasuj wszystko', wipe),
+};
+function dropPerson(p) { db.people = db.people.filter(x => x !== p); for (const r of db.recs) { r.people = r.people.filter(x => x !== p.id); for (const f of r.faces) if (f.p === p.id) f.p = null; } if (filt.p === p.id) filt.p = ''; save(); }
+document.addEventListener('click', e => { const k = e.target.closest('[data-pin]'); if (k) return key(k.dataset.pin); const b = e.target.closest('[data-act]'); if (b && !b.disabled) A[b.dataset.act]?.(b.dataset, b, e); else if (e.target === sheet) closeSheet(); });
+document.addEventListener('input', e => { const t = e.target; if (t.id === 'q') { filt.q = t.value; more = 60; listBody(); } });
+document.addEventListener('change', e => {
+  const t = e.target, r = rec(route?.id);
+  if (t.id === 'f-p') { filt.p = t.value; listBody(); } if (t.id === 'f-s') { sort = t.value; listBody(); } if (t.id === 'f-g') { group = t.value; listBody(); }
+  if (t.id === 'r-name' && t.value.trim()) { r.name = t.value.trim(); save(); } if (t.id === 'r-note') { r.note = t.value; save(); } if (t.id === 'r-date' && t.value) { r.date = +new Date(t.value + 'T12:00'); save(); }
+  if (t.id === 'c-level') { cut.level = +t.value; cut.more = true; } if (t.id === 'c-min') { cut.min = +t.value; cut.more = true; } if (t.id === 'c-exact') cut.exact = t.checked; if (t.id === 'c-drop') cut.drop = t.checked;
+  if (t.id === 's-faces') { db.set.faces = t.checked; save(); } if (t.id === 'fmt') $('#f-video').hidden = FORMATS[t.value][1] === 'audio';
+  if (t.dataset.rename && t.value.trim()) { act(t.dataset.rename).name = t.value.trim(); save(); }
+});
+document.addEventListener('submit', e => {
+  e.preventDefault(); const f = e.target, d = new FormData(f);
+  if (f.id === 'f-person') { const n = d.get('n').trim(); if (!n) return; const old = db.people.find(p => low(p.name) === low(n)); picked(old || addPerson(n, { me: !!d.get('me') })); }
+  if (f.id === 'f-acts') { d.get('t').split(/[\n,;]+/).forEach(addAct); save(); actsSheet(); }
+  if (f.id === 'f-edit') { const p = person(route.id); p.name = d.get('n').trim() || p.name; p.alias = d.get('alias').split(',').map(s => s.trim()).filter(Boolean); p.color = d.get('c') || p.color; p.me = !!d.get('me'); save(); closeSheet(); render(); }
+  if (f.id === 'f-format') doFormat(d);
+});
+sheet.addEventListener('close', () => { if (sheet.dataset.kind) return; if (route?.v === 'rec') recParts(); else if (!route && tab === 'shelf') render(); });
+$('#pick').onchange = e => { const L = [...e.target.files]; e.target.value = ''; closeSheet(); if (L.length) importFiles(L, addTo); addTo = null; };
+$('#load').onchange = e => { const [f] = e.target.files; e.target.value = ''; if (f) restore(f); };
+
+/* ---------- start ---------- */
+let swReg = null, stale = false;
+const refresh = () => { if (stale && !busy && !sheet.open && !cut && !media) location.reload(); };
+if ('serviceWorker' in navigator) {
+  const had = navigator.serviceWorker.controller; navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => { swReg = r; }).catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) { stale = true; refresh(); } });
+}
+try {
+  const d = await get('db'); if (d) db = { ...structuredClone(EMPTY), ...d }; else db = structuredClone(EMPTY);
+  if (db.lock) { pinPad('open'); if (db.lock.cred) faceOpen(); }
+  render();
+  // Sprzątanie po przerwanym wgrywaniu lub cięciu
+  const keep = new Set(db.recs.map(r => r.file)); for (const f of await listFiles().catch(() => [])) if (!keep.has(f) && !busy && !jobs.length) await removeFile(f).catch(() => {});
+} catch (e) { console.error(e); view.innerHTML = '<div class="empty"><h2>Nie mogę otworzyć danych</h2><p>Zamknij apkę całkiem i otwórz ponownie. Tryb prywatny Safari nie wystarczy.</p></div>'; }
