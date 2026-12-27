@@ -67,22 +67,26 @@ async function faces(f, src, deep, st) {
   if (st) for (const h of found) st.seen.add(h.deg);
   const R = []; for (const h of found) R.push(await describe(f, h.c, h.x, h.err)); return R;
 }
-function add(G, L) {
+function add(G, L, t) {
   // Dwie twarze z tej samej klatki to na pewno dwie osoby
   const used = [];
   for (const x of L.sort((a, b) => b.q - a.q)) {
     let g = null, best = SAME; for (const k of G) if (!used.includes(k)) { const m = Math.min(...k.f.map(e => dist(e.d, x.d))); if (m < best) { best = m; g = k; } }
     if (!g) G.push(g = { f: [], n: 0, apart: new Set() });
     for (const u of used) { u.apart.add(g); g.apart.add(u); } used.push(g);
+    if (t != null) (g.t ||= []).push(t);
     g.n++; g.f.push({ d: x.d, q: x.q }); g.f.sort((a, b) => b.q - a.q).splice(8); if (!(g.q > x.q)) { g.q = x.q; g.canvas = x.chip; }
   }
+}
+function join(G, i, j) {
+  const [a, b] = [G[i], G[j]]; a.n += b.n; if (b.t) a.t = [...a.t, ...b.t]; a.f = [...a.f, ...b.f].sort((x, y) => y.q - x.q).slice(0, 8); if (b.q > a.q) { a.q = b.q; a.canvas = b.canvas; }
+  for (const k of b.apart) { k.apart.delete(b); k.apart.add(a); a.apart.add(k); } G.splice(j, 1);
 }
 function merge(G) {
   for (let again = true; again;) {
     again = false;
     for (let i = 0; i < G.length && !again; i++) for (let j = i + 1; j < G.length; j++) if (!G[i].apart.has(G[j]) && gap(G[j].f, G[i].f) < SAME) {
-      const [a, b] = [G[i], G[j]]; a.n += b.n; a.f = [...a.f, ...b.f].sort((x, y) => y.q - x.q).slice(0, 8); if (b.q > a.q) { a.q = b.q; a.canvas = b.canvas; }
-      for (const k of b.apart) { k.apart.delete(b); k.apart.add(a); a.apart.add(k); } G.splice(j, 1); again = true; break;
+      join(G, i, j); again = true; break;
     }
   }
   return G;
@@ -117,3 +121,21 @@ export async function peopleAt(file, a, b, signal) {
   const f = await load(), G = []; for await (const fr of frames(file, [.2, .5, .8].map(k => a + (b - a) * k), 800, signal)) add(G, await faces(f, fr.canvas)); return G.filter(g => g.q > .3);
 }
 export const differ = (A, B) => A.length > 0 && B.length > 0 && !A.some(a => B.some(b => gap(a.f, b.f) < MAYBE));
+
+/* ---------- osoby na nagraniu z wideoczatu ---------- */
+// Dla każdej osoby fragmenty, w których widać ją bez przerwy dłużej niż min sekund. known podaje osobę z katalogu dla wzorców twarzy
+export async function chatPeople(file, dur, min, known, onProgress, signal) {
+  const f = await load(), G = [], st = { i: 0, seen: new Set() }, step = 4, T = []; for (let t = Math.min(step, dur) / 2; t < dur - .05; t += step) T.push(t);
+  let i = 0; for await (const fr of frames(file, T, 960, signal)) { add(G, await faces(f, fr.canvas, false, st), fr.t); onProgress?.(.85 * ++i / T.length); await new Promise(r => setTimeout(r)); }
+  merge(G); for (const g of G) g.p = known(g.f.map(x => x.d));
+  for (let a = 0; a < G.length; a++) for (let b = G.length - 1; b > a; b--) if (G[a].p && G[a].p === G[b].p && !G[a].apart.has(G[b])) join(G, a, b);
+  // Odwrócona głowa gubi twarz na chwilę, więc dwie puste próbki z rzędu nie przerywają fragmentu
+  const L = G.filter(g => g.q > .25).map(g => { const R = []; for (const t of [...g.t].sort((x, y) => x - y)) if (R.length && t - R.at(-1).e < step * 3 + .1) { R.at(-1).e = t; R.at(-1).n++; } else R.push({ s: t, e: t, n: 1 }); return { g, R: R.filter(r => r.n > 1 && r.e - r.s + 2 * step > min) }; });
+  const all = L.reduce((a, x) => a + x.R.length, 0); let done = 0;
+  const seen = async (g, t) => { for await (const fr of frames(file, [t], 960, signal)) return (await faces(f, fr.canvas, false, st)).some(x => Math.min(...g.f.map(e => dist(e.d, x.d))) < SAME + .05); return false; };
+  // Dokładna chwila pojawienia się i zniknięcia, z dokładnością do ćwierci sekundy
+  const edge = async (g, out, here) => { for (let k = 0; k < 4; k++) { const m = (out + here) / 2; if (await seen(g, m)) here = m; else out = m; } return here; };
+  for (const { g, R } of L) for (const r of R) { r.s = await edge(g, Math.max(0, r.s - step), r.s); r.e = await edge(g, Math.min(dur, r.e + step), r.e); if (r.s < .3) r.s = 0; if (dur - r.e < .3) r.e = dur; onProgress?.(.85 + .15 * ++done / all); }
+  const long = L.map(({ g, R }) => ({ p: g.p, canvas: g.canvas, n: g.n, segs: R.filter(r => r.e - r.s > min).map(({ s, e }) => ({ s, e, on: true })) }));
+  return { L: long.filter(x => x.segs.length).sort((a, b) => b.n - a.n), short: long.filter(x => !x.segs.length && x.n > 1).length };
+}

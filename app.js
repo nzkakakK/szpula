@@ -1,8 +1,8 @@
 import { get, set, del, picUrl, putPic, delPic, copyFile, removeFile, listFiles, readFile, print, TYPES } from './store.js';
-import { probe, thumbs, findParts, convert, FORMATS, PHOTO, convertPhoto, drawn, jpeg, findPhotos, photoAt, photosFrom } from './media.js';
-import { scan, rank, sure, MAYBE, peopleAt, differ } from './faces.js';
+import { probe, thumbs, findParts, convert, cropVideo, FORMATS, PHOTO, convertPhoto, drawn, jpeg, findPhotos, photoAt, photosFrom } from './media.js';
+import { scan, rank, sure, MAYBE, peopleAt, differ, chatPeople } from './faces.js';
 
-export const VERSION = 13;
+export const VERSION = 14;
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const view = $('#view'), sheet = $('#sheet');
 const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -46,9 +46,10 @@ const img = (k, alt = '') => `<img data-pic="${h(k)}" alt="${h(alt)}">`;
 /* ---------- kolejka zadań ---------- */
 const jobs = [], log = []; let busy = null, wake = null, paused = false;
 // again: false, gdy wynik jest potrzebny tylko na ekranie, z którego zadanie ruszyło
+// first: zadanie wchodzi na początek kolejki
 // key: to samo zadanie zlecone ponownie zastępuje swój nieudany wpis w historii
 const queued = key => [busy, ...jobs].some(j => j && j.key === key);
-function job(name, run, o = {}) { return new Promise(ok => { if (o.key) for (const l of log.filter(l => l.key === o.key)) log.splice(log.indexOf(l), 1); jobs.push({ id: uid(), name, run, ok, key: o.key, again: o.again !== false }); if (!busy) next(); else tasksSync(); }); }
+function job(name, run, o = {}) { return new Promise(ok => { if (o.key) for (const l of log.filter(l => l.key === o.key)) log.splice(log.indexOf(l), 1); jobs[o.first ? 'unshift' : 'push']({ id: uid(), name, run, ok, key: o.key, again: o.again !== false }); if (!busy) next(); else tasksSync(); }); }
 async function next() {
   if (busy) return; const j = paused ? null : jobs.shift();
   if (!j) { $('#job').hidden = !jobs.length; if (jobs.length) progress(0); wake?.release().catch(() => {}); wake = null; tasksSync(); if (stale) refresh(); return; }
@@ -102,7 +103,7 @@ const waits = new Map();
 function report(L) {
   L = L.filter(r => db.recs.includes(r)); if (!L.length) return;
   const R = others().map(p => [p, L.filter(r => r.people.includes(p.id))]).filter(x => x[1].length).sort((a, b) => b[1].length - a[1].length), U = L.filter(r => unknown(r).length), N = L.filter(r => loose(r) && !unknown(r).length);
-  if (sheet.open || !lock.hidden || !route && tab === 'tasks' || ['cut', 'crop', 'shots'].includes(route?.v) || media && !media.paused) return toast(`Posortowano. Przypisane: ${L.filter(r => !loose(r)).length}, do potwierdzenia: ${U.length}.`);
+  if (sheet.open || !lock.hidden || !route && tab === 'tasks' || ['cut', 'crop', 'shots', 'chat'].includes(route?.v) || media && !media.paused) return toast(`Posortowano. Przypisane: ${L.filter(r => !loose(r)).length}, do potwierdzenia: ${U.length}.`);
   openSheet('Posortowane', `${R.map(([p, Q]) => row(p, Q)).join('')}${U.length ? `<p>Niepewne twarze: ${many(U)}.</p><button class="btn main" data-act="sort">Potwierdź osoby</button>` : ''}${N.length ? `<p>Bez rozpoznanej twarzy: ${many(N)}.</p><button class="btn" data-act="loose">Pokaż nieprzypisane</button>` : ''}${U.length ? '' : '<button class="btn main" data-act="close">Gotowe</button>'}`);
 }
 async function add(file, o, p, sig, move) {
@@ -202,10 +203,10 @@ function render() {
   if (media) { media.pause(); URL.revokeObjectURL(media.src); media = null; }
   $('#tabs').innerHTML = TABS.map(([k, n, i]) => `<button data-act="tab" data-v="${k}" aria-current="${!route && tab === k}">${ico(i)}<span>${n}</span></button>`).join('') + `<button class="add" data-act="add">${ico('plus')}<span>Dodaj</span></button>`;
   tasksSync(); const v = route?.v || tab; view.className = v;
-  ({ shelf, list, stats, tasks, rec: recView, person: personView, cut: cutView, crop: cropView, shots: shotsView, sort: sortView })[v](); hydrate(view);
+  ({ shelf, list, stats, tasks, rec: recView, person: personView, cut: cutView, crop: cropView, shots: shotsView, chat: chatView, sort: sortView })[v](); hydrate(view);
 }
 // Odświeżenie po zadaniu w tle: nie przerywa odtwarzania ani pisania
-function soft(faces) { if (route?.v === 'rec') { if (faces) recParts(); return; } if (['cut', 'crop', 'shots'].includes(route?.v) || view.contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return; const y = scrollY; render(); scrollTo(0, y); }
+function soft(faces) { if (route?.v === 'rec') { if (faces) recParts(); return; } if (['cut', 'crop', 'shots', 'chat'].includes(route?.v) || view.contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return; const y = scrollY; render(); scrollTo(0, y); }
 
 const REEL = `<svg class="reel" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="19"/><path d="M20 4v7M20 29v7M6.200 12l6 3.500M27.800 24.500l6 3.500M6.200 28l6-3.500M27.800 15.500l6-3.500"/><circle class="hub" cx="20" cy="20" r="6"/></svg>`;
 const total = L => { const d = sum(L, r => r.dur); return many(L) + (d ? ', ' + long(d) : ''); };
@@ -326,7 +327,7 @@ function recParts() {
   <section><h2>Czynności</h2>${still ? '' : `<div class="seg"><button data-act="mode" data-v="" aria-pressed="${!markMode}">Całe nagranie</button><button data-act="mode" data-v="1" aria-pressed="${markMode}">Moment</button></div>${markMode ? '<p class="soft">Dotknij czynności, gdy się zaczyna, i drugi raz, gdy się kończy.</p>' : ''}`}
   <div class="chips">${[...db.acts].sort(byName).map(a => `<button data-act="act-tap" data-id="${a.id}" aria-pressed="${moment ? open.includes(a.id) : a0.includes(a.id)}" class="${moment && open.includes(a.id) ? 'live' : ''}" style="--c:${a.color}">${h(a.name)}${moment && open.includes(a.id) ? ` <small>od ${clock(r.marks.find(m => m.a === a.id && m.e == null).s)}</small>` : ''}</button>`).join('')}<button data-act="acts">${ico('plus')} Lista</button></div>
   ${M.length ? `<ul class="marks">${M.map(m => `<li style="--c:${act(m.a)?.color}"><button data-act="jump" data-t="${m.s}">${ico('play')}<b>${h(act(m.a)?.name)}</b><span>${clock(m.s)}${m.e != null ? '–' + clock(m.e) : ', trwa'}</span></button><button class="ib" data-act="del-mark" data-id="${m.id}" aria-label="Usuń zaznaczenie">${ico('x')}</button></li>`).join('')}</ul>` : ''}</section>
-  ${r.gone ? '' : `<section class="tools">${r.kind === 'photo' ? '' : `<button class="btn" data-act="cut">${ico('cut')}Potnij</button>`}${r.kind === 'video' ? `<button class="btn" data-act="crop">${ico('crop')}Przytnij kadr</button><button class="btn" data-act="shots">${ico('grid')}Wyciągnij zdjęcia</button>` : ''}<button class="btn" data-act="format">${ico('swap')}Zmień format</button><button class="btn" data-act="share">${ico('out')}Udostępnij</button>${r.kind !== 'audio' ? `<button class="btn" data-act="faces">${ico('face')}Szukaj twarzy</button>` : ''}</section>`}
+  ${r.gone ? '' : `<section class="tools">${r.kind === 'photo' ? '' : `<button class="btn" data-act="cut">${ico('cut')}Potnij</button>`}${r.kind === 'video' ? `<button class="btn" data-act="crop">${ico('crop')}Przytnij kadr</button><button class="btn" data-act="chat">${ico('who')}Przytnij z czatu</button><button class="btn" data-act="shots">${ico('grid')}Wyciągnij zdjęcia</button>` : ''}<button class="btn" data-act="format">${ico('swap')}Zmień format</button><button class="btn" data-act="share">${ico('out')}Udostępnij</button>${r.kind !== 'audio' ? `<button class="btn" data-act="faces">${ico('face')}Szukaj twarzy</button>` : ''}</section>`}
   <section><h2>Opis</h2><label>Nazwa<input id="r-name" value="${h(r.name)}"></label><label>Data<input id="r-date" type="date" value="${iso(r.date)}"></label><label>Notatka<textarea id="r-note" rows="2">${h(r.note)}</textarea></label><p class="soft">${r.kind === 'photo' ? 'Zdjęcie' : clock(r.dur)}, ${size(r.size)}, ${r.ext.toUpperCase()}${r.h ? `, ${r.w}×${r.h}` : ''}${r.vc ? `, ${({ avc: 'H.264', hevc: 'HEVC' })[r.vc] || r.vc.toUpperCase()}` : ''}</p></section>
   ${r.gone ? '' : '<button class="btn" data-act="release">Usuń plik, zostaw wpis</button>'}<button class="btn red" data-act="del-rec">${ico('bin')}${r.kind === 'photo' ? 'Usuń zdjęcie' : 'Usuń nagranie'}</button>`;
   hydrate($('#parts'));
@@ -347,6 +348,29 @@ function cutParts() {
   <label class="check"><input type="checkbox" id="c-drop"${cut.drop ? ' checked' : ''}><span>Po cięciu usuń długie nagranie</span></label>
   <button class="btn main" data-act="do-cut"${n && !(S.length === 1 && S[0].s < .1 && r.dur - S[0].e < .1) ? '' : ' disabled'}>Zapisz części (${n})</button>`;
   head();
+}
+/* ---------- fragmenty z osobą z wideoczatu ---------- */
+// Wyniki czekają w pamięci, więc w trakcie szukania można wyjść z ekranu. cut wskazuje na nie, żeby zapis był wspólny z cięciem
+const chats = new Map(), CHAT = 15;
+function chatView() {
+  const r = rec(route.id); if (!r) return back(); top('Przytnij z czatu'); cut = chats.get(r.id) || null;
+  view.innerHTML = '<div id="play"></div><div id="chat"></div>'; player(r, $('#play')); chatList();
+}
+const chatSegs = S => S.L.flatMap(x => x.on ? x.segs.filter(s => s.on).map(s => ({ ...s, p: person(x.p) ? x.p : null })) : []);
+function chatList() {
+  const e = $('#chat'), S = chats.get(route?.id); if (!e || !S) return; const n = chatSegs(S).length;
+  e.innerHTML = S.busy ? '<p class="soft">Szukam osób na nagraniu. Przy długim filmie to potrwa. Możesz stąd wyjść, wyniki poczekają, ale zostaw apkę otwartą.</p>' : `${S.L.length ? `<h2>Kogo wyciąć?</h2><p class="soft">Osoby widoczne dłużej niż ${CHAT} sekund. Dotknij tej, którą chcesz mieć w osobnych nagraniach.</p>
+  ${S.L.map((x, i) => `<button class="prow" data-act="chat-who" data-i="${i}" aria-pressed="${!!x.on}" style="--c:${person(x.p)?.color || '#6d7196'}"><span class="av"><img src="${x.pic}" alt=""></span><span class="nm"><b>${h(person(x.p)?.name || 'Nieznana osoba ' + (i + 1))}</b><small>${person(x.p)?.me ? 'To ja, ' : ''}${pl(x.segs.length, 'fragment', 'fragmenty', 'fragmentów')}, ${long(sum(x.segs, s => s.e - s.s))}</small></span></button>${x.on ? `<ol class="segs chat">${x.segs.map((s, j) => `<li class="${s.on ? '' : 'off'}" style="--c:${COLORS[i % COLORS.length]}"><button class="go" data-act="jump" data-t="${s.s}">${ico('play')}<b>${clock(s.s)}–${clock(s.e)}</b><span>${long(s.e - s.s)}</span></button><button class="txt" data-act="chat-seg" data-i="${i}" data-j="${j}" aria-pressed="${s.on}">${s.on ? 'Pomiń' : 'Weź'}</button></li>`).join('')}</ol>` : ''}`).join('')}
+  <label class="check"><input type="checkbox" id="c-exact"${S.exact ? ' checked' : ''}><span>Tnij co do klatki<small>Trwa dłużej, ale na początku nie zostanie kawałek z kimś innym.</small></span></label>
+  <label class="check"><input type="checkbox" id="c-drop"${S.drop ? ' checked' : ''}><span>Po zapisaniu usuń długie nagranie</span></label>` : S.done ? `<p class="soft">Nikogo nie widać tu dłużej niż ${CHAT} sekund.</p>` : ''}
+  ${S.short ? `<p class="soft">Pominięte, bo widoczne krócej: ${S.short}.</p>` : ''}<button class="btn" data-act="chat-find">Szukaj jeszcze raz</button>${S.L.length ? `<div class="selbar"><button class="btn main" data-act="chat-save"${n ? '' : ' disabled'}>${n ? `Wytnij ${pl(n, 'fragment', 'fragmenty', 'fragmentów')}` : 'Wybierz osobę'}</button></div>` : ''}`;
+}
+async function chatFind(r) {
+  const S = { L: [], busy: true, exact: true, drop: false }; if (chats.get(r.id)?.busy) return; chats.set(r.id, S); if (route?.v === 'chat' && route.id === r.id) cut = S; chatList();
+  const R = await job('Szukam osób z czatu: ' + r.name, async (p, sig) => chatPeople(await readFile(r), r.dur, CHAT, d => sure(rank({ d }, db.people))?.p.id, p, sig), { again: false });
+  S.busy = false; if (chats.get(r.id) !== S) return;
+  if (R) { S.done = true; S.short = R.short; S.L = R.L.map(({ canvas, ...x }) => ({ ...x, pic: canvas.toDataURL('image/jpeg', .85) })); if (S.L.length === 1) S.L[0].on = true; toast(S.L.length ? `Znalezione osoby: ${S.L.length}. Wybierz, kogo wyciąć.` : `Nikogo nie widać dłużej niż ${CHAT} sekund.`); }
+  chatList();
 }
 /* ---------- przycinanie kadru ---------- */
 // Ramka w pikselach nagrania: x, y, w, h. W i H to cały kadr, ratio to zablokowane proporcje
@@ -401,14 +425,14 @@ async function doCrop() {
   const n = await job('Przycinam kadr: ' + r.name, async (p, sig) => {
     if (!rep) return make(r, o, { name: r.name + ', kadr', date: r.date, people: r.people, acts: r.acts, marks: r.marks.map(m => ({ ...m, id: uid() })), nofaces: true }, p, sig);
     const old = r.file; await make(r, o, { twin: r, name: r.name, nofaces: true }, p, sig); forget(r.id); await removeFile(old).catch(console.warn); return r;
-  });
+  }, { first: true });
   if (n) { toast(rep ? 'Kadr przycięty.' : 'Gotowe. Przycięte nagranie jest w Zbiorze.'); if (rep && route?.v === 'rec' && route.id === r.id) render(); }
 }
 /* ---------- zdjęcia z nagrania ---------- */
 // Wyniki czekają w pamięci do zapisania, więc w trakcie szukania można wyjść z ekranu
 const stills = new Map();
 const pic = s => URL.createObjectURL(s), ready = x => ({ ...x, on: true, whole: !x.box, fullUrl: pic(x.full), cutUrl: x.cut ? pic(x.cut) : null });
-const forget = id => { for (const x of stills.get(id)?.L || []) { URL.revokeObjectURL(x.fullUrl); if (x.cutUrl) URL.revokeObjectURL(x.cutUrl); } stills.delete(id); };
+const forget = id => { chats.delete(id); for (const x of stills.get(id)?.L || []) { URL.revokeObjectURL(x.fullUrl); if (x.cutUrl) URL.revokeObjectURL(x.cutUrl); } stills.delete(id); };
 const shown = x => x.whole ? x.fullUrl : x.cutUrl;
 function shotsView() {
   const r = rec(route.id); if (!r) return back(); top('Wyciągnij zdjęcia');
@@ -449,7 +473,7 @@ async function shotsSave() {
 const okFmt = r => { const f = { m4v: 'mp4', aac: 'm4a', flac: 'm4a', ogg: 'm4a', opus: 'm4a', ts: 'mp4' }[r.ext] || r.ext; return FORMATS[f] ? f : r.kind === 'video' ? 'mp4' : 'm4a'; };
 async function make(r, o, extra, p, sig) {
   const fmt = o.fmt || okFmt(r), name = `${uid()}.${fmt}`, src = await readFile(r);
-  try { if (r.kind === 'photo') await copyFile(name, await convertPhoto(src, fmt, o.height)); else await convert(src, name, { ...o, fmt, date: r.date }, x => p(x * .95), sig); const f = await readFile({ file: name, ext: fmt, date: r.date }, (extra.name || r.name) + '.' + fmt); return await add(f, extra, p, sig, name); }
+  try { if (r.kind === 'photo') await copyFile(name, await convertPhoto(src, fmt, o.height)); else await (o.crop ? cropVideo : convert)(src, name, { ...o, fmt, date: r.date }, x => p(x * .95), sig); const f = await readFile({ file: name, ext: fmt, date: r.date }, (extra.name || r.name) + '.' + fmt); return await add(f, extra, p, sig, name); }
   catch (e) { await removeFile(name).catch(() => {}); throw e; }
 }
 async function doCut() {
@@ -458,8 +482,8 @@ async function doCut() {
   const R = await Promise.all(S.map((s, i) => job(`Wycinam ${i + 1} z ${S.length}: ${r.name}`, (p, sig) => {
     const marks = r.marks.filter(m => m.s < s.e && (m.e ?? m.s) > s.s).map(m => ({ id: uid(), a: m.a, s: Math.max(0, m.s - s.s), e: Math.min(s.e, m.e ?? m.s) - s.s }));
     // Każdą część rozpoznajemy osobno. Osoba z długiego nagrania to tylko podpowiedź na wypadek braku twarzy.
-    const one = r.people.filter(x => !person(x)?.me).length === 1 ? r.people : [], see = r.kind === 'video' && db.set.faces;
-    return make(r, { start: s.s, end: s.e, exact }, { name: `${r.name} ${i + 1}`, date: r.date + s.s * 1000, people: see ? [] : one, hint: one, acts: r.acts, marks }, p, sig);
+    const one = 'p' in s ? s.p ? [s.p] : [] : r.people.filter(x => !person(x)?.me).length === 1 ? r.people : [], see = r.kind === 'video' && db.set.faces;
+    return make(r, { start: s.s, end: s.e, exact }, { name: `${r.name} ${i + 1}`, date: r.date + s.s * 1000, people: see && !s.p ? [] : one, hint: one, acts: r.acts, marks }, p, sig);
   })));
   ok = R.filter(Boolean).length;
   if (drop && ok === S.length) { await removeRec(r); if (route?.id === r.id) back(); }
@@ -639,6 +663,9 @@ const A = {
   'shot-see': d => { const x = stills.get(route.id).L[d.i]; openSheet(`Zdjęcie ${+d.i + 1}`, `<img class="see" src="${shown(x)}" alt="">${x.box ? `<button class="btn" data-act="shot-whole" data-i="${d.i}">${x.whole ? 'Przytnij do zdjęcia' : 'Pokaż cały ekran'}</button>` : ''}<button class="btn main" data-act="close">Gotowe</button>`); },
   'shot-whole': d => { const x = stills.get(route.id).L[d.i]; x.whole = !x.whole; shotsList(); A['shot-see'](d); },
   'shot-here': async () => { const r = rec(route.id), t = at(); media?.pause(); const x = await photoAt(await readFile(r), t).catch(e => { console.error(e); }); if (!x) return toast('Nie udało się odczytać tej klatki.'); const S = stills.get(r.id) || { L: [] }; stills.set(r.id, S); S.L = [...S.L.filter(y => y.t !== t), { ...ready(x), own: true }].sort((a, b) => a.t - b.t); shotsList(); toast('Dodano klatkę.'); },
+  chat: () => { const id = route.id; if (!chats.has(id)) chatFind(rec(id)); go({ v: 'chat', id }); }, 'chat-find': () => chatFind(rec(route.id)),
+  'chat-who': d => { const x = chats.get(route.id).L[d.i]; x.on = !x.on; chatList(); }, 'chat-seg': d => { const s = chats.get(route.id).L[d.i].segs[d.j]; s.on = !s.on; chatList(); },
+  'chat-save': () => { const S = chats.get(route.id); cut = { segs: chatSegs(S), exact: S.exact, drop: S.drop }; doCut(); },
   crop: () => { const r = rec(route.id), W = r.w, H = r.h; frame = { W, H, x: W * .1, y: H * .1, w: W * .8, h: H * .8, ratio: 0, rep: false, t: at() }; go({ v: 'crop', id: r.id }); }, 'do-crop': doCrop,
   'crop-play': () => { if (media) media.paused ? media.play().catch(() => {}) : media.pause(); },
   // Największa ramka o tych proporcjach, wyśrodkowana tam, gdzie była poprzednia
