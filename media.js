@@ -201,14 +201,17 @@ export async function* photosFrom(file, L, signal) {
 export const FORMATS = { mp4: ['MP4', 'video'], mov: ['MOV', 'video'], mkv: ['MKV', 'video'], webm: ['WebM', 'video'], m4a: ['M4A', 'audio'], mp3: ['MP3', 'audio'], wav: ['WAV', 'audio'] };
 const MAKE = { mp4: 'Mp4OutputFormat', mov: 'MovOutputFormat', mkv: 'MkvOutputFormat', webm: 'WebMOutputFormat', m4a: 'Mp4OutputFormat', mp3: 'Mp3OutputFormat', wav: 'WavOutputFormat' };
 const WHY = { undecodable_source_codec: 'ten telefon nie umie odczytać tej ścieżki', unknown_source_codec: 'nieznany sposób zapisu w pliku', no_encodable_target_codec: 'ten telefon nie umie zapisać w tym formacie' };
-export async function convert(file, name, { fmt, codec, height, start, end, exact, date }, onProgress, signal) {
+export async function convert(file, name, { fmt, codec, height, start, end, exact, crop, date }, onProgress, signal) {
   const m = await mb(), audio = FORMATS[fmt][1] === 'audio', inp = await open(file);
   try {
     if (fmt === 'mp3' && !await m.canEncodeAudio('mp3')) m.registerMp3Encoder();
     const src = await inp.getPrimaryVideoTrack(), out = new m.Output({ format: new m[MAKE[fmt]](), target: new m.StreamTarget(await fileSink(name), { chunked: true, chunkSize: 4 << 20 }) });
     const o = { input: inp, output: out, tracks: 'primary', showWarnings: false, copy: { shiftTolerance: Infinity, boundaryPolicy: 'shrink' }, tags: () => audio ? {} : { creationTime: date ? new Date(date) : null } };
     if (start != null) o.trim = { start, end };
-    o.video = audio ? { discard: true } : { ...codec && { codec }, ...exact && { forceTranscode: true }, ...height && src && { ...(await src.getDisplayHeight() <= await src.getDisplayWidth() ? { height: Math.min(height, await src.getDisplayHeight()) } : { width: Math.min(height, await src.getDisplayWidth()) }) }, ...(codec || height || exact) && { ...!codec || codec !== await src?.getCodec() || height || exact ? { quality: new m.Quality('high') } : {} } };
+    // crop to ułamki kadru [x, y, w, h], jak w photoBox. Kodery wymagają parzystych wymiarów
+    const again = exact || crop; let part = null;
+    if (crop && src) { const W = await src.getDisplayWidth(), H = await src.getDisplayHeight(), even = x => Math.max(2, 2 * Math.round(x / 2 - .01)), width = Math.min(even(crop[2] * W), W & ~1), height = Math.min(even(crop[3] * H), H & ~1); part = { left: Math.min(Math.round(crop[0] * W), W - width), top: Math.min(Math.round(crop[1] * H), H - height), width, height }; }
+    o.video = audio ? { discard: true } : { ...codec && { codec }, ...again && { forceTranscode: true }, ...part && { crop: part }, ...height && src && { ...(await src.getDisplayHeight() <= await src.getDisplayWidth() ? { height: Math.min(height, await src.getDisplayHeight()) } : { width: Math.min(height, await src.getDisplayWidth()) }) }, ...(codec || height || again) && { ...!codec || codec !== await src?.getCodec() || height || again ? { quality: new m.Quality('high') } : {} } };
     if (['mp4', 'mov', 'm4a'].includes(fmt) && await m.canEncodeAudio('aac')) o.audio = { codec: 'aac' };
     const c = await m.Conversion.init(o), lost = c.discardedTracks.find(d => d.reason !== 'discarded_by_user');
     if (!c.isValid || lost) { await c.cancel().catch(() => {}); const e = new Error(WHY[lost?.reason] || 'w pliku nie ma potrzebnej ścieżki'); e.plain = true; throw e; }

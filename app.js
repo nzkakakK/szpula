@@ -2,7 +2,7 @@ import { get, set, del, picUrl, putPic, delPic, copyFile, removeFile, listFiles,
 import { probe, thumbs, findParts, convert, FORMATS, PHOTO, convertPhoto, drawn, jpeg, findPhotos, photoAt, photosFrom } from './media.js';
 import { scan, rank, sure, MAYBE, peopleAt, differ } from './faces.js';
 
-export const VERSION = 11;
+export const VERSION = 12;
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const view = $('#view'), sheet = $('#sheet');
 const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -21,7 +21,7 @@ const day = t => new Date(t).toLocaleDateString('pl-PL', { day: 'numeric', month
 const iso = t => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const sum = (L, f) => L.reduce((a, x) => a + f(x), 0);
 const COLORS = ['#ff6a4d', '#7cc7e8', '#ffd66b', '#94dba9', '#c9b3f5', '#ffa3c2', '#5fd0c5', '#f2a65a'];
-const P = { zoom: 'M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM15.500 15.500L20 20', grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', clock: 'M12 3.500a8.500 8.500 0 1 0 0 17 8.500 8.500 0 0 0 0-17zM12 7.500V12l3 2', next: 'M9 5l7 7-7 7', who: 'M9 11a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM3 20c0-4 2.500-6 6-6s6 2 6 6M16 5a3 3 0 0 1 0 6M17.500 14.500c2.500.6 3.500 2.500 3.500 5.500', plus: 'M12 5v14M5 12h14', back: 'M15 5l-7 7 7 7', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5', shelf: 'M4 5h16v5H4zM4 14h16v5H4z', film: 'M4 5h16v14H4zM10 9l5 3-5 3z', bars: 'M5 20v-7M12 20V4M19 20v-11', heart: 'M12 20C5 15 3 11.500 4.500 8 6 5 10 5 12 8.500 14 5 18 5 19.500 8 21 11.500 19 15 12 20z', cut: 'M7 7l12 11M7 17L19 6M8 6a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0zM8 18a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0z', swap: 'M5 8h13l-3-3M19 16H6l3 3', out: 'M12 15V4M8 7.500L12 4l4 3.500M5 13v7h14v-7', face: 'M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M9 10v1M15 10v1M9 15c2 1.500 4 1.500 6 0', bin: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13', x: 'M6 6l12 12M18 6L6 18', play: 'M8 5l11 7-11 7z', down: 'M6 9l6 6 6-6' };
+const P = { zoom: 'M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM15.500 15.500L20 20', grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', clock: 'M12 3.500a8.500 8.500 0 1 0 0 17 8.500 8.500 0 0 0 0-17zM12 7.500V12l3 2', next: 'M9 5l7 7-7 7', who: 'M9 11a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM3 20c0-4 2.500-6 6-6s6 2 6 6M16 5a3 3 0 0 1 0 6M17.500 14.500c2.500.6 3.500 2.500 3.500 5.500', plus: 'M12 5v14M5 12h14', back: 'M15 5l-7 7 7 7', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5', shelf: 'M4 5h16v5H4zM4 14h16v5H4z', film: 'M4 5h16v14H4zM10 9l5 3-5 3z', bars: 'M5 20v-7M12 20V4M19 20v-11', heart: 'M12 20C5 15 3 11.500 4.500 8 6 5 10 5 12 8.500 14 5 18 5 19.500 8 21 11.500 19 15 12 20z', crop: 'M7 3v14h14M3 7h14v14', cut: 'M7 7l12 11M7 17L19 6M8 6a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0zM8 18a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0z', swap: 'M5 8h13l-3-3M19 16H6l3 3', out: 'M12 15V4M8 7.500L12 4l4 3.500M5 13v7h14v-7', face: 'M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M9 10v1M15 10v1M9 15c2 1.500 4 1.500 6 0', bin: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13', x: 'M6 6l12 12M18 6L6 18', play: 'M8 5l11 7-11 7z', pause: 'M8 5v14M16 5v14', down: 'M6 9l6 6 6-6' };
 const ico = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`;
 
 const EMPTY = { recs: [], people: [], acts: [], cats: [], set: { faces: true }, lock: null, backup: null };
@@ -102,7 +102,7 @@ const waits = new Map();
 function report(L) {
   L = L.filter(r => db.recs.includes(r)); if (!L.length) return;
   const R = others().map(p => [p, L.filter(r => r.people.includes(p.id))]).filter(x => x[1].length).sort((a, b) => b[1].length - a[1].length), U = L.filter(r => unknown(r).length), N = L.filter(r => loose(r) && !unknown(r).length);
-  if (sheet.open || !lock.hidden || !route && tab === 'tasks' || ['cut', 'shots'].includes(route?.v) || media && !media.paused) return toast(`Posortowano. Przypisane: ${L.filter(r => !loose(r)).length}, do potwierdzenia: ${U.length}.`);
+  if (sheet.open || !lock.hidden || !route && tab === 'tasks' || ['cut', 'crop', 'shots'].includes(route?.v) || media && !media.paused) return toast(`Posortowano. Przypisane: ${L.filter(r => !loose(r)).length}, do potwierdzenia: ${U.length}.`);
   openSheet('Posortowane', `${R.map(([p, Q]) => row(p, Q)).join('')}${U.length ? `<p>Niepewne twarze: ${many(U)}.</p><button class="btn main" data-act="sort">Potwierdź osoby</button>` : ''}${N.length ? `<p>Bez rozpoznanej twarzy: ${many(N)}.</p><button class="btn" data-act="loose">Pokaż nieprzypisane</button>` : ''}${U.length ? '' : '<button class="btn main" data-act="close">Gotowe</button>'}`);
 }
 async function add(file, o, p, sig, move) {
@@ -202,10 +202,10 @@ function render() {
   if (media) { media.pause(); URL.revokeObjectURL(media.src); media = null; }
   $('#tabs').innerHTML = TABS.map(([k, n, i]) => `<button data-act="tab" data-v="${k}" aria-current="${!route && tab === k}">${ico(i)}<span>${n}</span></button>`).join('') + `<button class="add" data-act="add">${ico('plus')}<span>Dodaj</span></button>`;
   tasksSync(); const v = route?.v || tab; view.className = v;
-  ({ shelf, list, stats, tasks, rec: recView, person: personView, cut: cutView, shots: shotsView, sort: sortView })[v](); hydrate(view);
+  ({ shelf, list, stats, tasks, rec: recView, person: personView, cut: cutView, crop: cropView, shots: shotsView, sort: sortView })[v](); hydrate(view);
 }
 // Odświeżenie po zadaniu w tle: nie przerywa odtwarzania ani pisania
-function soft(faces) { if (route?.v === 'rec') { if (faces) recParts(); return; } if (['cut', 'shots'].includes(route?.v) || view.contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return; const y = scrollY; render(); scrollTo(0, y); }
+function soft(faces) { if (route?.v === 'rec') { if (faces) recParts(); return; } if (['cut', 'crop', 'shots'].includes(route?.v) || view.contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return; const y = scrollY; render(); scrollTo(0, y); }
 
 const REEL = `<svg class="reel" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="19"/><path d="M20 4v7M20 29v7M6.200 12l6 3.500M27.800 24.500l6 3.500M6.200 28l6-3.500M27.800 15.500l6-3.500"/><circle class="hub" cx="20" cy="20" r="6"/></svg>`;
 const total = L => { const d = sum(L, r => r.dur); return many(L) + (d ? ', ' + long(d) : ''); };
@@ -326,7 +326,7 @@ function recParts() {
   <section><h2>Czynności</h2>${still ? '' : `<div class="seg"><button data-act="mode" data-v="" aria-pressed="${!markMode}">Całe nagranie</button><button data-act="mode" data-v="1" aria-pressed="${markMode}">Moment</button></div>${markMode ? '<p class="soft">Dotknij czynności, gdy się zaczyna, i drugi raz, gdy się kończy.</p>' : ''}`}
   <div class="chips">${[...db.acts].sort(byName).map(a => `<button data-act="act-tap" data-id="${a.id}" aria-pressed="${moment ? open.includes(a.id) : a0.includes(a.id)}" class="${moment && open.includes(a.id) ? 'live' : ''}" style="--c:${a.color}">${h(a.name)}${moment && open.includes(a.id) ? ` <small>od ${clock(r.marks.find(m => m.a === a.id && m.e == null).s)}</small>` : ''}</button>`).join('')}<button data-act="acts">${ico('plus')} Lista</button></div>
   ${M.length ? `<ul class="marks">${M.map(m => `<li style="--c:${act(m.a)?.color}"><button data-act="jump" data-t="${m.s}">${ico('play')}<b>${h(act(m.a)?.name)}</b><span>${clock(m.s)}${m.e != null ? '–' + clock(m.e) : ', trwa'}</span></button><button class="ib" data-act="del-mark" data-id="${m.id}" aria-label="Usuń zaznaczenie">${ico('x')}</button></li>`).join('')}</ul>` : ''}</section>
-  ${r.gone ? '' : `<section class="tools">${r.kind === 'photo' ? '' : `<button class="btn" data-act="cut">${ico('cut')}Potnij</button>`}${r.kind === 'video' ? `<button class="btn" data-act="shots">${ico('grid')}Wyciągnij zdjęcia</button>` : ''}<button class="btn" data-act="format">${ico('swap')}Zmień format</button><button class="btn" data-act="share">${ico('out')}Udostępnij</button>${r.kind !== 'audio' ? `<button class="btn" data-act="faces">${ico('face')}Szukaj twarzy</button>` : ''}</section>`}
+  ${r.gone ? '' : `<section class="tools">${r.kind === 'photo' ? '' : `<button class="btn" data-act="cut">${ico('cut')}Potnij</button>`}${r.kind === 'video' ? `<button class="btn" data-act="crop">${ico('crop')}Przytnij kadr</button><button class="btn" data-act="shots">${ico('grid')}Wyciągnij zdjęcia</button>` : ''}<button class="btn" data-act="format">${ico('swap')}Zmień format</button><button class="btn" data-act="share">${ico('out')}Udostępnij</button>${r.kind !== 'audio' ? `<button class="btn" data-act="faces">${ico('face')}Szukaj twarzy</button>` : ''}</section>`}
   <section><h2>Opis</h2><label>Nazwa<input id="r-name" value="${h(r.name)}"></label><label>Data<input id="r-date" type="date" value="${iso(r.date)}"></label><label>Notatka<textarea id="r-note" rows="2">${h(r.note)}</textarea></label><p class="soft">${r.kind === 'photo' ? 'Zdjęcie' : clock(r.dur)}, ${size(r.size)}, ${r.ext.toUpperCase()}${r.h ? `, ${r.w}×${r.h}` : ''}${r.vc ? `, ${({ avc: 'H.264', hevc: 'HEVC' })[r.vc] || r.vc.toUpperCase()}` : ''}</p></section>
   ${r.gone ? '' : '<button class="btn" data-act="release">Usuń plik, zostaw wpis</button>'}<button class="btn red" data-act="del-rec">${ico('bin')}${r.kind === 'photo' ? 'Usuń zdjęcie' : 'Usuń nagranie'}</button>`;
   hydrate($('#parts'));
@@ -347,6 +347,62 @@ function cutParts() {
   <label class="check"><input type="checkbox" id="c-drop"${cut.drop ? ' checked' : ''}><span>Po cięciu usuń długie nagranie</span></label>
   <button class="btn main" data-act="do-cut"${n && !(S.length === 1 && S[0].s < .1 && r.dur - S[0].e < .1) ? '' : ' disabled'}>Zapisz części (${n})</button>`;
   head();
+}
+/* ---------- przycinanie kadru ---------- */
+// Ramka w pikselach nagrania: x, y, w, h. W i H to cały kadr, ratio to zablokowane proporcje
+let frame = null;
+const RATIOS = [['', 'Dowolny'], ['1', '1:1'], [String(9 / 16), '9:16'], [String(16 / 9), '16:9'], [String(4 / 5), '4:5'], [String(4 / 3), '4:3']];
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+function cropView() {
+  const r = rec(route.id); if (!r || !frame) return back(); top('Przytnij kadr');
+  view.innerHTML = `<div id="play" class="cropping"></div><div id="strip"><div class="strip" data-act="seek"><i style="left:0;width:100%;--c:var(--box2)"></i><u></u></div></div><button class="btn" data-act="crop-play">${ico('play')}<span>Odtwórz</span></button>
+  <h2>Proporcje</h2><div class="chips" id="ratios">${RATIOS.map(([k, n]) => `<button data-act="crop-ratio" data-v="${k}" aria-pressed="${frame.ratio === +k}" style="--c:#f4f1ea">${n}</button>`).join('')}</div>
+  <p class="soft" id="crop-size"></p>
+  <label class="check"><input type="checkbox" id="k-rep"${frame.rep ? ' checked' : ''}><span>Zastąp obecny plik<small>Tego, co jest poza ramką, nie da się potem odzyskać. Bez tego powstanie drugi wpis, a całe nagranie zostanie.</small></span></label>
+  <button class="btn main" data-act="do-crop">Zapisz przycięte</button>`;
+  player(r, $('#play')); const v = media; if (!v) return;
+  const s = document.createElement('div'), t = frame.t; s.id = 'crop'; s.style.setProperty('--ar', frame.W / frame.H);
+  v.controls = false; v.loop = true; v.preload = 'auto'; v.replaceWith(s); s.append(v);
+  s.insertAdjacentHTML('beforeend', `<div class="shade"><i></i></div><div class="frame" data-k="m" tabindex="0" role="group" aria-label="Ramka kadru. Strzałki przesuwają">${[['nw', 'Lewy górny róg'], ['n', 'Górna krawędź'], ['ne', 'Prawy górny róg'], ['e', 'Prawa krawędź'], ['se', 'Prawy dolny róg'], ['s', 'Dolna krawędź'], ['sw', 'Lewy dolny róg'], ['w', 'Lewa krawędź']].map(([k, n]) => `<button data-k="${k}" aria-label="${n}"></button>`).join('')}</div>`);
+  // Bez przewinięcia iPhone pokazuje czarny obraz zamiast klatki
+  v.addEventListener('loadedmetadata', () => { v.currentTime = Math.max(.01, t); }, { once: true }); picUrl(r.id).then(u => { if (u) v.poster = u; }).catch(() => {});
+  v.addEventListener('timeupdate', head); for (const e of ['play', 'pause']) v.addEventListener(e, () => { const b = $('[data-act=crop-play]'); if (b && media === v) b.innerHTML = `${ico(v.paused ? 'play' : 'pause')}<span>${v.paused ? 'Odtwórz' : 'Zatrzymaj'}</span>`; });
+  cropDraw();
+}
+function cropDraw() {
+  const s = $('#crop'), f = frame; if (!s) return;
+  for (const [k, v] of [['x', f.x / f.W], ['y', f.y / f.H], ['w', f.w / f.W], ['h', f.h / f.H]]) s.style.setProperty('--' + k, 100 * v + '%');
+  s.classList.toggle('locked', !!f.ratio); const all = f.w > f.W - 2 && f.h > f.H - 2;
+  $('#crop-size').textContent = all ? 'Ramka obejmuje cały kadr. Przesuń jej róg albo krawędź.' : `Zostanie ${2 * Math.round(f.w / 2 - .01)}×${2 * Math.round(f.h / 2 - .01)} z ${f.W}×${f.H}. Przeciągnij róg, żeby zmienić rozmiar, albo środek, żeby przesunąć.`; $('[data-act=do-crop]').disabled = all;
+}
+// Nowa ramka po przesunięciu uchwytu k o dx, dy. Przeciwny róg stoi w miejscu
+function cropMove(b, k, dx, dy, min) {
+  const { W, H, ratio } = frame; if (k === 'm') return { ...b, x: clamp(b.x + dx, 0, W - b.w), y: clamp(b.y + dy, 0, H - b.h) };
+  let l = b.x, t = b.y, r = b.x + b.w, q = b.y + b.h; const west = k.includes('w'), north = k.includes('n'); min = Math.min(min, b.w, b.h);
+  if (west) l = clamp(l + dx, 0, r - min); if (k.includes('e')) r = clamp(r + dx, l + min, W); if (north) t = clamp(t + dy, 0, q - min); if (k.includes('s')) q = clamp(q + dy, t + min, H);
+  if (ratio) { const w = Math.min(Math.max(r - l, (q - t) * ratio), west ? r : W - l, (north ? q : H - t) * ratio), g = w / ratio; if (west) l = r - w; else r = l + w; if (north) t = q - g; else q = t + g; }
+  return { x: l, y: t, w: r - l, h: q - t };
+}
+// Najmniejsza ramka, którą da się jeszcze złapać palcem i którą przyjmie koder
+const cropMin = s => Math.max(128, 48 * frame.W / s.clientWidth);
+document.addEventListener('pointerdown', e => {
+  const g = e.target.closest?.('#crop [data-k]'); if (!g || e.button || frame.drag) return; e.preventDefault(); g.focus({ preventScroll: true });
+  const s = $('#crop'), f = frame, k = f.W / s.clientWidth, b = { x: f.x, y: f.y, w: f.w, h: f.h }, min = cropMin(s); f.drag = true; g.setPointerCapture(e.pointerId);
+  const move = m => { if (m.pointerId !== e.pointerId || frame !== f) return; Object.assign(f, cropMove(b, g.dataset.k, (m.clientX - e.clientX) * k, (m.clientY - e.clientY) * k, min)); cropDraw(); };
+  const end = m => { if (m.pointerId !== e.pointerId) return; f.drag = false; g.removeEventListener('pointermove', move); g.removeEventListener('lostpointercapture', end); };
+  g.addEventListener('pointermove', move); g.addEventListener('lostpointercapture', end);
+});
+document.addEventListener('keydown', e => {
+  const g = e.target.closest?.('#crop [data-k]'), d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (!g || !d) return; e.preventDefault();
+  const n = e.shiftKey ? 1 : Math.max(2, frame.W / 100); Object.assign(frame, cropMove(frame, g.dataset.k, d[0] * n, d[1] * n, cropMin($('#crop')))); cropDraw();
+});
+async function doCrop() {
+  const r = rec(route.id), f = frame, rep = f.rep, o = { crop: [f.x / f.W, f.y / f.H, f.w / f.W, f.h / f.H] }; back(); toast('Przycinam kadr. Nie zamykaj apki.');
+  const n = await job('Przycinam kadr: ' + r.name, async (p, sig) => {
+    if (!rep) return make(r, o, { name: r.name + ', kadr', date: r.date, people: r.people, acts: r.acts, marks: r.marks.map(m => ({ ...m, id: uid() })), nofaces: true }, p, sig);
+    const old = r.file; await make(r, o, { twin: r, name: r.name, nofaces: true }, p, sig); forget(r.id); await removeFile(old).catch(console.warn); return r;
+  });
+  if (n) { toast(rep ? 'Kadr przycięty.' : 'Gotowe. Przycięte nagranie jest w Zbiorze.'); if (rep && route?.v === 'rec' && route.id === r.id) render(); }
 }
 /* ---------- zdjęcia z nagrania ---------- */
 // Wyniki czekają w pamięci do zapisania, więc w trakcie szukania można wyjść z ekranu
@@ -583,6 +639,10 @@ const A = {
   'shot-see': d => { const x = stills.get(route.id).L[d.i]; openSheet(`Zdjęcie ${+d.i + 1}`, `<img class="see" src="${shown(x)}" alt="">${x.box ? `<button class="btn" data-act="shot-whole" data-i="${d.i}">${x.whole ? 'Przytnij do zdjęcia' : 'Pokaż cały ekran'}</button>` : ''}<button class="btn main" data-act="close">Gotowe</button>`); },
   'shot-whole': d => { const x = stills.get(route.id).L[d.i]; x.whole = !x.whole; shotsList(); A['shot-see'](d); },
   'shot-here': async () => { const r = rec(route.id), t = at(); media?.pause(); const x = await photoAt(await readFile(r), t).catch(e => { console.error(e); }); if (!x) return toast('Nie udało się odczytać tej klatki.'); const S = stills.get(r.id) || { L: [] }; stills.set(r.id, S); S.L = [...S.L.filter(y => y.t !== t), { ...ready(x), own: true }].sort((a, b) => a.t - b.t); shotsList(); toast('Dodano klatkę.'); },
+  crop: () => { const r = rec(route.id), W = r.w, H = r.h; frame = { W, H, x: W * .1, y: H * .1, w: W * .8, h: H * .8, ratio: 0, rep: false, t: at() }; go({ v: 'crop', id: r.id }); }, 'do-crop': doCrop,
+  'crop-play': () => { if (media) media.paused ? media.play().catch(() => {}) : media.pause(); },
+  // Największa ramka o tych proporcjach, wyśrodkowana tam, gdzie była poprzednia
+  'crop-ratio': (d, e) => { const f = frame, q = f.ratio = +d.v; for (const b of $$('#ratios button')) b.setAttribute('aria-pressed', b === e); if (q) { const w = Math.min(f.W, f.H * q), g = w / q; Object.assign(f, { x: clamp(f.x + (f.w - w) / 2, 0, f.W - w), y: clamp(f.y + (f.h - g) / 2, 0, f.H - g), w, h: g }); } cropDraw(); },
   cut: () => { cut = null; go({ v: 'cut', id: route.id }); }, 'split-here': () => { const t = at(), i = cut.segs.findIndex(s => t > s.s + .3 && t < s.e - .3); if (i < 0) return toast('Ustaw film w miejscu, gdzie ma być cięcie.'); const s = cut.segs[i]; cut.segs.splice(i, 1, { ...s, e: t }, { ...s, s: t }); cutParts(); },
   'find-parts': async () => { const r = rec(route.id), c = cut; media?.pause(); const S = await job('Szukam granic nagrań', async (p, sig) => findParts(await readFile(r), r.dur, { level: c.level, min: c.min, ...db.set.faces && { who: peopleAt, differ } }, p, sig), { again: false }); if (!S || cut !== c) return; c.segs = S; cutParts(); const n = S.filter(s => s.on).length; toast(n > 1 ? `Znaleziono ${pl(n, 'nagranie', 'nagrania', 'nagrań')}. Sprawdź podział przed zapisem.` : 'Wygląda na jedno nagranie. Zwiększ czułość albo utnij ręcznie.'); },
   'by-marks': () => { const r = rec(route.id); cut.segs = r.marks.map(m => ({ s: m.s, e: m.e ?? r.dur, on: true })).filter(s => s.e - s.s > .3).sort((a, b) => a.s - b.s); cutParts(); },
@@ -598,7 +658,7 @@ document.addEventListener('change', e => {
   const t = e.target, r = rec(route?.id);
   if (t.id === 'f-p') { filt.p = t.value; listBody(); } if (t.id === 'f-s') { sort = t.value; listBody(); } if (t.id === 'f-g') { group = t.value; listBody(); }
   if (t.id === 'r-name' && t.value.trim()) { r.name = t.value.trim(); save(); } if (t.id === 'r-note') { r.note = t.value; save(); } if (t.id === 'r-date' && t.value) { r.date = +new Date(t.value + 'T12:00'); save(); }
-  if (t.id === 'c-level') { cut.level = +t.value; cut.more = true; } if (t.id === 'c-min') { cut.min = +t.value; cut.more = true; } if (t.id === 'c-exact') cut.exact = t.checked; if (t.id === 'c-drop') cut.drop = t.checked;
+  if (t.id === 'c-level') { cut.level = +t.value; cut.more = true; } if (t.id === 'c-min') { cut.min = +t.value; cut.more = true; } if (t.id === 'k-rep') frame.rep = t.checked; if (t.id === 'c-exact') cut.exact = t.checked; if (t.id === 'c-drop') cut.drop = t.checked;
   if (t.id === 's-prefix' && t.value.trim()) { const old = prefix() + ' ', w = t.value.trim(); for (const p of db.people) if (p.tmp && p.name.startsWith(old)) p.name = w + ' ' + p.name.slice(old.length); db.set.prefix = w; save(); render(); }
   if (t.id === 's-crop') { for (const x of stills.get(route.id).L) x.whole = !x.box || !t.checked; shotsList(); } if (t.id === 's-drop') stills.get(route.id).drop = t.checked;
   if (t.dataset.recat && t.value.trim()) { cat(t.dataset.recat).name = t.value.trim(); save(); render(); }
