@@ -49,10 +49,12 @@ async function upright(f, src, det) {
 // loose: także twarze rozmyte, zasłonięte i mocno przechylone. Są oznaczone jako słabe (weak), bo same nie wystarczą, żeby kogoś rozpoznać
 async function faces(f, src, deep, st, loose) {
   const opt = new f.SsdMobilenetv1Options({ minConfidence: loose ? .2 : .35 }), img = light(src), found = [];
-  const look = async (deg, margin) => {
+  let faint = 0; const look = async (deg, margin) => {
     const c = turn(img, deg, margin), t = -deg * Math.PI / 180;
     for (const x of await f.detectAllFaces(c, opt).withFaceLandmarks()) {
       const b = x.detection.box, s = Math.max(b.width, b.height); if (Math.min(b.width, b.height) < 36) continue;
+      // Niepewnych miejsc bywa dużo, a każde kosztuje, więc na klatkę wystarczą trzy
+      if (x.detection.score < .35 && ++faint > 3) continue;
       const err = await upright(f, c, x); if (err > (loose ? .12 : .055)) continue;
       const dx = b.x + b.width / 2 - c.width / 2, dy = b.y + b.height / 2 - c.height / 2, hit = { x, c, s, err, deg, weak: err > .055 || x.detection.score < .35, cx: dx * Math.cos(t) - dy * Math.sin(t), cy: dx * Math.sin(t) + dy * Math.cos(t) };
       // Ta sama twarz widziana w kilku obrotach: zostaje ten, w którym stoi prosto
@@ -64,12 +66,12 @@ async function faces(f, src, deep, st, loose) {
   const full = !st || st.i++ % 3 === 0 || !st.seen.size; for (const deg of full ? [0, 90, 270] : st.seen) await look(deg, 0);
   if (!full && !found.length) for (const deg of [0, 90, 270]) if (!st.seen.has(deg)) await look(deg, 0);
   const none = () => !found.some(h => !h.weak);
-  if (none()) await look(180, 0);
+  if (none() && (!loose || full)) await look(180, 0);
   // Głowa przechylona na bok gubi się między pełnymi obrotami
   if (loose && none()) for (const deg of [-40, 40]) await look(deg, 0);
   if (none() && deep) for (const deg of [0, 90, 270]) await look(deg, .8);
   if (st) for (const h of found) if (h.deg % 90 === 0 && !h.weak) st.seen.add(h.deg);
-  const R = []; for (const h of found) R.push({ ...await describe(f, h.c, h.x, h.err), weak: h.weak, x: h.cx, y: h.cy, s: h.s }); return R;
+  const R = []; for (const h of found) if (!h.weak || !loose || found.filter(k => k.weak).indexOf(h) < 2) R.push({ ...await describe(f, h.c, h.x, h.err), weak: h.weak, x: h.cx, y: h.cy, s: h.s }); return R;
 }
 function add(G, L, t) {
   // Dwie twarze z tej samej klatki to na pewno dwie osoby
@@ -192,10 +194,10 @@ export async function chatPeople(file, dur, min, known, onProgress, signal) {
   // Dokładna chwila pojawienia się i zniknięcia, z dokładnością do ćwierci sekundy. Przy zmianie ujęcia rozstrzyga sam obraz, bo twarz w ruchu bywa nieczytelna
   const edge = async (g, out, here) => {
     if (Math.abs(out - here) < .3) return here; const near = t => K.O.reduce((a, o) => Math.abs(o.t - t) < Math.abs(a.t - t) ? o : a), A = near(out), B = near(here), cut = A.sc !== B.sc;
-    for (let k = 0; k < 4; k++) { const m = (out + here) / 2, c = await at(m); if (!c) break; const l = cut && glance(c); if (cut ? diff(l, B.l) < diff(l, A.l) : (await faces(f, c, false, st, true)).some(x => close(g, x.d) < .66)) here = m; else out = m; } return here;
+    for (let k = 0; k < 4; k++) { const m = (out + here) / 2, c = await at(m); if (!c) break; const l = cut && glance(c); if (cut ? diff(l, B.l) < diff(l, A.l) : (await faces(f, c, false, st, true)).some(x => close(g, x.d) < .58)) here = m; else out = m; } return here;
   };
   for (const { g, R } of L) for (const r of R) { r.s = await edge(g, Math.max(0, r.s - step), r.s); r.e = await edge(g, Math.min(dur, r.e + step), r.e); if (r.s < .3) r.s = 0; if (dur - r.e < .3) r.e = dur; onProgress?.(.88 + .12 * ++done / count); }
   // short: osoby, których żaden fragment nie sięga min; można je pokazać na życzenie
   const out = L.map(({ g, R }) => ({ p: g.p, canvas: g.canvas, n: g.T.size, segs: R.map(({ s, e }) => ({ s, e, on: true })) })).filter(x => x.segs.length).sort((a, b) => b.n - a.n), is = r => r.e - r.s > min;
-  return { L: out.filter(x => x.segs.some(is)).map(x => ({ ...x, segs: x.segs.filter(is) })), short: out.filter(x => !x.segs.some(is)), dbg: globalThis.DBG && { O: K.O.map(o => [o.t, o.sc, o.n]), G: K.G.map(g => [[...g.T], g.q]), w: K.weak.map(w => w.t), miss } };
+  return { L: out.filter(x => x.segs.some(is)).map(x => ({ ...x, segs: x.segs.filter(is) })), short: out.filter(x => !x.segs.some(is)) };
 }
